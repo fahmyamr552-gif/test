@@ -244,7 +244,7 @@ tr.hv:hover td{background:#f5f5f0;cursor:pointer}
 <div class="mn">
 <div class="tb">
   <button class="hamburger" onclick="toggleSidebar()" style="display:none;background:none;border:none;font-size:22px;cursor:pointer;padding:4px 10px;color:#333">&#9776;</button>
-  <div class="tt" id="ptitle">Dashboard</div><span style="font-size:10px;color:#bbb;margin-inline-start:8px">v2026-10-14 TEST</span>
+  <div class="tt" id="ptitle">Dashboard</div><span style="font-size:10px;color:#bbb;margin-inline-start:8px">v2026-10-18 TEST</span>
   <div style="display:flex;align-items:center;gap:8px"><div class="lang-btns"><button class="lbtn on" onclick="setLang('en',this)">EN</button><button class="lbtn" onclick="setLang('ar',this)">عربي</button></div><div id="tact" style="display:flex;gap:7px"></div></div>
 </div>
 <div class="ct">
@@ -829,9 +829,16 @@ tr.hv:hover td{background:#f5f5f0;cursor:pointer}
     </div>
     <div class="dv"></div>
     <div class="r3">
-      <div class="fg"><label data-t="initialqty">Initial quantity</label><input type="number" id="npqt" value="1" min="0"></div>
+      <div class="fg"><label data-t="initialqty">Initial quantity</label><input type="number" id="npqt" value="0" min="0"><div id="npqt-hint" style="font-size:10px;color:#854F0B;margin-top:3px">الرصيد الافتتاحي غير متاح حالياً: يُضاف الصنف بكمية صفر وتُستلم الكمية بأمر شراء.</div></div>
       <div class="fg"><label data-t="unitprice">Unit price (EGP)</label><input type="number" id="nppr" placeholder="0"></div>
       <div class="fg"><label data-t="lowstockalert">Low stock alert at</label><input type="number" id="nplw" value="2" min="0"></div>
+    </div>
+    <div id="np-cost-wrap" style="display:none;margin-top:12px;background:#f7f6f1;border:1px solid #e3e1d6;border-radius:8px;padding:12px">
+      <div class="r3">
+        <div class="fg"><label>تكلفة شراء الوحدة (ج.م)</label><input type="number" id="npcost" placeholder="0" min="0"></div>
+        <div class="fg" style="grid-column:span 2"><label>سبب تعديل التكلفة (إلزامي عند التغيير)</label><input id="npcostwhy" placeholder="مثال: تكلفة افتتاحية / تصحيح"></div>
+      </div>
+      <div style="font-size:11px;color:#777;line-height:1.8;margin-top:6px">هذه ليست سعر البيع. تكلفة الدفعات المستلمة من أوامر الشراء لا تتغير من هنا؛ التكلفة اليدوية تُسعّر فقط الكمية الافتتاحية التي ليس لها دفعة تكلفة، ويُسجَّل التعديل باسم المستخدم والتاريخ والقيمة القديمة والجديدة.</div>
     </div>
   </div>
   <div style="display:flex;justify-content:flex-end;gap:8px">
@@ -846,9 +853,10 @@ tr.hv:hover td{background:#f5f5f0;cursor:pointer}
     <input id="pur-search" oninput="filterPurBySearch(this.value)" placeholder="ابحث باسم المنتج..." style="flex:1;min-width:200px;padding:9px 14px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box">
     <button class="btn bs" onclick="document.getElementById('pur-search').value='';filterPurBySearch('')" style="font-size:12px">مسح</button>
   </div>
+  <div id="pur-recon"></div>
   <div class="cd" style="padding:0;overflow:hidden;margin-bottom:10px">
     <table style="table-layout:fixed;width:100%">
-      <thead><tr><th style="width:65px" data-t="ponum">PO #</th><th data-t="supplier">Supplier</th><th style="width:100px" data-t="date">Date</th><th style="width:70px" data-t="items">Items</th><th style="width:110px" data-t="total">Total</th><th style="width:90px" data-t="status">Status</th><th style="width:130px">Action</th></tr></thead>
+      <thead><tr><th style="width:65px" data-t="ponum">PO #</th><th data-t="supplier">Supplier</th><th style="width:100px" data-t="date">Date</th><th style="width:70px" data-t="items">Items</th><th style="width:110px" data-t="total">Total</th><th style="width:150px" data-t="status">Status</th><th style="width:130px">Action</th></tr></thead>
       <tbody id="pob"><tr><td colspan="6" style="text-align:center;padding:20px;color:#888">Loading...</td></tr></tbody>
     </table>
   </div>
@@ -1857,7 +1865,13 @@ async function openTask(id){
 }
 
 
+async function finTaskPosted(taskId){
+  // true when the order already has a revenue / cost / return entry in the books (draft or posted)
+  try{var q=await db.from('fin_journal').select('id').eq('source_id',taskId).in('source',['task_revenue','task_cogs','task_return']).limit(1);return !!(q.data&&q.data.length);}catch(e){return false;}
+}
+var FIN_POSTED_MSG='هذا الطلب تم ترحيله محاسبياً — لا يمكن تعديل أو حذف بنوده. أي تصحيح يتم بإجراء محاسبي مستقل (مرتجع أو قيد تسوية معتمد).';
 async function openEditProds(){
+  if(CT&&await finTaskPosted(CT.id)){toast(FIN_POSTED_MSG,true);return;}
   if(!CT)return;
   if((CT.type==='sales'||CT.type==='sale_install')&&(!INV||!INV.length)){var _ir=await db.from('inventory').select('*');INV=_ir.data||[];}
   document.querySelectorAll('.ep-modal').forEach(e=>e.remove());
@@ -2048,7 +2062,7 @@ async function saveEditProds(){
 
   // Step 2: Delete old products
   var{error:de}=await db.from('task_products').delete().eq('task_id',CT.id);
-  if(de){_savingProds=false;toast('Error deleting: '+de.message,true);return;}
+  if(de){_savingProds=false;if(saveB){saveB.disabled=false;}toast(de.message,true);return;}
 
   // Step 3: Insert new products
   var{error:ie}=await db.from('task_products').insert(rows);
@@ -2434,6 +2448,7 @@ function handleUp(input){const grid=document.getElementById('pgr');Array.from(in
 async function deleteTask(){
   if(!CT)return;
   if(!CU||CU.role!=='owner'){toast('فقط المالك يمكنه حذف الطلبات',true);return;}
+  if(await finTaskPosted(CT.id)){toast('لا يمكن حذف طلب تم ترحيله محاسبياً',true);return;}
   if(!confirm(t('taskdelconfirm')+' '+CT.task_num))return;
   // No stock is returned on delete: saving an order no longer deducts stock
   if(false){
@@ -4933,8 +4948,10 @@ async function jvSave(){
 async function jvDelete(id){
   if(!CU||!['owner','admin'].includes(CU.role)){toast('فقط المالك أو المدير',true);return;}
   if(!confirm('حذف هذا القيد نهائياً؟'))return;
-  await db.from('fin_journal_lines').delete().eq('journal_id',id);
-  await db.from('fin_journal').delete().eq('id',id);
+  var d1=await db.from('fin_journal_lines').delete().eq('journal_id',id);
+  if(d1.error){toast(d1.error.message,true);return;}
+  var d2=await db.from('fin_journal').delete().eq('id',id);
+  if(d2.error){toast(d2.error.message,true);return;}
   toast('تم الحذف');loadJournal();
 }
 async function jvOpen(id){
@@ -5198,8 +5215,16 @@ async function postDraft(id){
 async function deleteDraft(id){
   if(!CU||!['owner','admin','finance'].includes(CU.role)){toast('غير مسموح',true);return;}
   if(!confirm('حذف هذه المسودة؟'))return;
-  await db.from('fin_journal_lines').delete().eq('journal_id',id);
-  await db.from('fin_journal').delete().eq('id',id);
+  var jq=await db.from('fin_journal').select('source,source_id').eq('id',id).single();
+  if(jq.data&&jq.data.source==='po_payment'){
+    var cr0=await db.rpc('fin_supplier_payment_cancel',{p_payment_id:jq.data.source_id,p_reason:null});
+    if(cr0.error){toast(cr0.error.message,true);return;}
+    toast('تم إلغاء مسودة دفعة المورد');loadReviewDrafts();return;
+  }
+  var d1=await db.from('fin_journal_lines').delete().eq('journal_id',id);
+  if(d1.error){toast(d1.error.message,true);return;}
+  var d2=await db.from('fin_journal').delete().eq('id',id);
+  if(d2.error){toast(d2.error.message,true);return;}
   toast('تم الحذف');loadReviewDrafts();
 }
 // ---- edit a draft (all accounts allowed since accountant reviews) ----
@@ -5317,12 +5342,14 @@ function renderCPLink(){
     var h='<b>'+cpFmt(x.cogs)+'</b>';
     L.forEach(function(k){
       var bad=!!k.problem,req=Number(k.required)||0,av=Number(k.available);
-      var miss=(k.kind==='inventory'&&av<req)?req-Math.max(av,0):0;
+      var isQty=!bad||/^المطلوب/.test(k.problem||'');var miss=(k.kind==='inventory'&&isQty&&av<req)?req-Math.max(av,0):0;
       h+='<div style="margin-top:5px;padding:5px 7px;border-radius:6px;text-align:right;font-size:10.5px;line-height:1.7;background:'+(bad?'#FCEBEB':'#EEF6F2')+';color:'+(bad?'#A32D2D':'#0a4d3c')+'">'
         +'<b>'+(bad?'⛔ ':'✓ ')+cpEsc(k.label||'')+'</b>'
-        +(k.kind==='inventory'?'<div>المطلوب <b>'+n(k.required)+'</b> · المتاح <b>'+n(Math.max(av,0))+'</b>'+(miss>0?' · الناقص <b>'+n(miss)+'</b>':'')+'</div>':'')
+        +(k.kind==='inventory'&&isQty?'<div>المطلوب <b>'+n(k.required)+'</b> · المتاح <b>'+n(Math.max(av,0))+'</b>'+(miss>0?' · الناقص <b>'+n(miss)+'</b>':'')+'</div>':'')
         +(k.kind==='spare_part'?'<div>الكمية <b>'+n(k.required)+'</b> · المنصرف فعلياً <b>'+n(k.available)+'</b> · لا خصم ثانٍ</div>':'')
-        +(!bad&&k.unit_cost!=null?'<div>التكلفة '+n(k.required)+' × '+cpFmt(k.unit_cost)+' = '+cpFmt(k.amount)+'</div>':'')
+        +(!bad&&k.kind==='inventory'&&k.detail?'<div>التكلفة (الوارد أولاً): <span dir="ltr">'+cpEsc(k.detail)+'</span> = <b>'+cpFmt(k.amount)+'</b></div>':'')
+        +(!bad&&k.kind==='inventory'&&k.sale_price!=null?'<div style="color:#666">سعر بيع الوحدة في هذا الطلب: '+cpFmt(k.sale_price)+'</div>':'')
+        +(!bad&&k.kind==='spare_part'&&k.unit_cost!=null?'<div>التكلفة '+n(k.required)+' × '+cpFmt(k.unit_cost)+' = '+cpFmt(k.amount)+'</div>':'')
         +(bad&&!(miss>0)?'<div style="font-weight:700">'+cpEsc(k.problem)+'</div>':'')
         +'</div>';
     });
@@ -5510,9 +5537,21 @@ function updMdl(){
 
 function bldN(){updMdl();}
 
+function npCostCan(){return !!(CU&&['owner','finance','finance_manager'].includes(CU.role));}
+function npCostShow(p){
+  var w=document.getElementById('np-cost-wrap');if(w)w.style.display=npCostCan()?'':'none';
+  var c=document.getElementById('npcost');if(c)c.value=(p&&Number(p.cost)>0)?p.cost:'';
+  var y=document.getElementById('npcostwhy');if(y)y.value='';
+  if(!p){var q0=document.getElementById('npqt');if(q0)q0.value='0';}
+  var hq=document.getElementById('npqt-hint');if(hq)hq.style.display=p?'none':'';
+  window._npOldCost=p?(Number(p.cost)||0):0;window._npOldQty=p?(Number(p.qty)||0):0;
+}
 function editProd(p){
   if(!p)return;
-  var set=function(id,v){var e=document.getElementById(id);if(e)e.value=v||'';};
+  var set=function(id,v){var e=document.getElementById(id);if(e)e.value=(v==null?'':v);};
+  set('npbr',p.brand);set('npmd',p.model);set('nphp',p.hp);set('nput',p.unit_type);set('npco',p.cooling);set('npac',p.ac_type);
+  set('npqt',p.qty);set('nppr',p.price);set('nplw',p.low_stock_alert||1);
+  npCostShow(p);
   set('nbr',p.brand);set('nmd',p.model);set('nhp',p.hp);set('nut',p.unit_type);
   set('nco',p.cooling);set('nat',p.ac_type);set('niq',p.qty);set('nup',p.price);
   set('nuc',p.cost);set('nla',p.low_stock_alert||1);
@@ -5595,6 +5634,7 @@ async function financeConfirmPO(poId){
   var inputs=document.querySelectorAll('.po-cost-inp');
   if(!inputs.length){toast('لا توجد منتجات',true);return;}
   var tot=0;var saved=0;var errors=[];
+  var _pi=await db.rpc('fin_po_purchase_info',{p_po_id:poId});var _pinfo=_pi.data||{};
   for(var i=0;i<inputs.length;i++){
     var inp=inputs[i];
     var cost=parseFloat(inp.value)||0;
@@ -5604,7 +5644,15 @@ async function financeConfirmPO(poId){
     tot+=qty*cost;
     var itemId=inp.dataset.id;
     if(!itemId){errors.push('missing id');continue;}
-    var{error:ue}=await db.from('po_items').update({unit_cost:cost}).eq('id',itemId);
+    var ue=null;var _b=(_pinfo.batches||[]).find(function(x){return x.po_item_id===itemId;});
+    if(_b){
+      // received line: the price is corrected by reversing the receipt and re-receiving at the new cost (owner / accounts, with a reason)
+      if(Number(_b.unit_cost)!==cost){
+        var _why=(document.getElementById('po-cost-reason')?.value||'').trim();
+        if(!_why){toast('اكتب سبب تصحيح السعر للبند المستلَم',true);return;}
+        var _cr=await db.rpc('fin_po_cost_correction',{p_po_item_id:itemId,p_new_cost:cost,p_reason:_why});ue=_cr.error;
+      }
+    }else{var _u=await db.from('po_items').update({unit_cost:cost}).eq('id',itemId);ue=_u.error;}
     if(ue)errors.push(ue.message);
     else saved++;
   }
@@ -5667,6 +5715,7 @@ async function filterPurBySearch(query){
   });
 }
 async function loadPur(){
+  purReconRender();
   var body=document.getElementById('pob');
   if(!body)return;
   body.innerHTML='<tr><td colspan="7" style="text-align:center;padding:20px;color:#888">'+t('loadin')+'</td></tr>';
@@ -5696,10 +5745,17 @@ async function loadPur(){
   var snMap={};
   if(sids.length){var{data:sups}=await db.from('suppliers').select('id,name').in('id',sids);(sups||[]).forEach(function(s){snMap[s.id]=s.name;});}
   var sm={received:'g',pending:'a',partial:'b',partial_return:'a',returned:'r',cancelled:'r'};
+  var pst={};try{var _ps=await db.rpc('fin_po_status_map');pst=_ps.data||{};}catch(e){}
   body.innerHTML='';
   pos.forEach(function(po){
     var sc={'draft':'#854F0B','received':'#3B6D11','pending':'#3B6D11','partial':'#185FA5','partial_return':'#854F0B','returned':'#A32D2D','cancelled':'#A32D2D'}[po.status]||'#888';
-    var sl={'draft':'مسودة','received':'Received','pending':'Confirmed','partial':'Partial','partial_return':'Part. returned','returned':'Returned','cancelled':'Cancelled'}[po.status]||po.status;
+    var sl={'draft':'مسودة','received':'Received','pending':'Confirmed','partial':'Partial','partial_return':'مرتجع جزئي','returned':'مرتجع بالكامل','cancelled':'Cancelled'}[po.status]||po.status;
+    var px=pst[po.id]||null;var xb='';
+    if(px&&Number(px.received)>0){
+      xb+='<div style="margin-top:3px"><span style="font-size:10px;padding:1px 6px;border-radius:4px;font-weight:700;background:'+(px.invoice_no?'#0F6E5622;color:#0F6E56':'#88888822;color:#666')+'">'+(px.invoice_no?'مفوتر · '+purEsc(px.invoice_no):(px.has_spare_parts?'فوترة غير مدعومة (قطع غيار)':'غير مفوتر'))+'</span></div>';
+      if(Number(px.returned)>0)xb+='<div style="font-size:10px;color:#854F0B;margin-top:2px">مرتجع '+purN(px.returned)+' من '+purN(px.received)+'</div>';
+      if(Number(px.draft_returns)>0)xb+='<div style="font-size:10px;color:#185FA5;margin-top:2px">مسودة مرتجع تنتظر الاعتماد</div>';
+    }
     var canReceive=(po.status==='pending'||po.status==='partial')&&po.status!=='returned'&&po.status!=='partial_return';
     var canConfirm=po.status==='draft'&&(CU&&(CU.role==='finance'||CU.role==='owner'));
     var canReturn=po.status==='received'||po.status==='partial'||po.status==='partial_return';
@@ -5714,7 +5770,7 @@ async function loadPur(){
       +'<td style="padding:8px 10px">'+po.date+'</td>'
       +'<td style="padding:8px 10px;text-align:center">'+((poItemsMap[po.id]||[]).length||po.item_count||'-')+' items</td>'
       +'<td style="padding:8px 10px;font-weight:700">'+f(po.total)+'</td>'
-      +'<td style="padding:8px 10px"><span style="font-size:11px;padding:2px 8px;border-radius:4px;font-weight:700;background:'+sc+'22;color:'+sc+'">'+sl+'</span></td>'
+      +'<td style="padding:8px 10px"><span style="font-size:11px;padding:2px 8px;border-radius:4px;font-weight:700;background:'+sc+'22;color:'+sc+'">'+sl+'</span>'+xb+'</td>'
       +'<td style="padding:8px 10px">'+confirmBtn+retBtn+delBtn+rcvBtn+'</td>';
     body.appendChild(tr);
     var prevItems=poItemsMap[po.id]||[];
@@ -5774,7 +5830,7 @@ function openAddInvModal(){
   var acBtn=document.createElement('button');
   acBtn.style.cssText='width:100%;padding:16px;border:2px solid #1D9E75;border-radius:10px;background:#EAF3DE;cursor:pointer;font-size:14px;font-weight:700;color:#1D9E75;margin-bottom:12px';
   acBtn.textContent='وحدة تكييف';
-  acBtn.onclick=function(){ov.remove();go('np',null);};
+  acBtn.onclick=function(){ov.remove();go('np',null);var hx=document.getElementById('np-edit-id');if(hx)hx.value='';npCostShow(null);};
   var spBtn=document.createElement('button');
   spBtn.style.cssText='width:100%;padding:16px;border:2px solid #185FA5;border-radius:10px;background:#E8F4FD;cursor:pointer;font-size:14px;font-weight:700;color:#185FA5;margin-bottom:12px';
   spBtn.textContent='قطعة غيار';
@@ -5938,13 +5994,8 @@ async function savePO(){
 
 
 async function deletePOPayment(payId,poId){
-  if(!CU||CU.role!=='owner'){toast('فقط المالك يمكنه الحذف',true);return;}
-  if(!window.confirm('حذف هذه الدفعة؟'))return;
-  var{error}=await db.from('po_payments').delete().eq('id',payId);
-  if(error){toast('Error: '+error.message,true);return;}
-  toast('تم حذف الدفعة');
-  document.querySelectorAll('.po-modal').forEach(function(e){e.remove();});
-  openPODetail(poId);
+  var st=((window._purInfo&&window._purInfo.payments||[]).find(function(x){return x.id===payId;})||{}).state||'draft';
+  return purPayCancel(payId,poId,st);
 }
 async function openPODetail(poId){
   var{data:po}=await db.from('purchase_orders').select('*').eq('id',poId).single();
@@ -5963,8 +6014,8 @@ async function openPODetail(poId){
   var owed=Math.max(0,po.total-paidSoFar);
   var isDraft=po.status==='draft';
     var isOwner=CU&&CU.role==='owner';
-    var canEditCost=(isDraft&&CU&&(CU.role==='finance'||CU.role==='owner'))||isOwner;
-    var slabel={'draft':'مسودة','pending':'Confirmed','received':'Received','partial':'Partial','cancelled':'Cancelled','returned':'Returned'}[po.status]||po.status;
+    var canEditCost=(isDraft&&CU&&(CU.role==='finance'||CU.role==='owner'))||isOwner||purCanApprove();
+    var slabel={'draft':'مسودة','pending':'Confirmed','received':'Received','partial':'Partial','cancelled':'Cancelled','returned':'مرتجع بالكامل','partial_return':'مرتجع جزئي'}[po.status]||po.status;
     var scolor={'draft':'#854F0B','pending':'#3B6D11','received':'#3B6D11','partial':'#185FA5','cancelled':'#A32D2D','returned':'#A32D2D'}[po.status]||'#888';
     var iRows=items.map(function(it){
       var prodName=it.product_name||(invMap[it.inventory_id]||{}).name||(spMap&&spMap[it.spare_part_id])||'Unknown';
@@ -5982,20 +6033,22 @@ async function openPODetail(poId){
     if(CU&&CU.role==='owner'){delBtn='<td><button data-pid="'+p.id+'" data-poid="'+poId+'" onclick="deletePOPayment(this.dataset.pid,this.dataset.poid)" style="font-size:10px;padding:1px 6px;border:1px solid #A32D2D;border-radius:4px;background:#fff0f0;color:#A32D2D;cursor:pointer">X</button></td>';}
     return '<tr style="border-bottom:1px solid #f0f0e8"><td style="padding:5px 8px">EGP '+(p.amount||0).toLocaleString()+'</td><td style="padding:5px 8px">'+(p.method||'-')+'</td><td style="padding:5px 8px">'+(p.note||'-')+'</td><td style="padding:5px 8px">'+(p.created_at?p.created_at.slice(0,10):'-')+'</td>'+delBtn+'</tr>';
   }).join('');
-  var html='<div style="background:#fff;border-radius:14px;padding:24px;width:560px;max-width:95vw;max-height:85vh;overflow-y:auto;box-shadow:0 10px 40px rgba(0,0,0,.25)">'
+  var html='<div style="background:#fff;border-radius:14px;padding:24px;width:760px;max-width:95vw;max-height:88vh;overflow-y:auto;box-shadow:0 10px 40px rgba(0,0,0,.25)">'
     +'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px"><div style="font-size:15px;font-weight:700">'+po.po_num+'</div><span style="font-size:11px;padding:2px 8px;border-radius:4px;font-weight:700;background:'+scolor+'22;color:'+scolor+'">'+slabel+'</span></div>'
-    +'<div style="font-size:12px;color:#888;margin-bottom:16px">المورد: '+(po.supplier_name||snMap[po.supplier_id]||'-')+' | التاريخ: '+po.date+'</div>'
+    +'<div style="font-size:12px;color:#888;margin-bottom:16px">المورد: '+(po.supplier_name||'-')+' | التاريخ: '+po.date+'</div>'
     +'<table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:14px"><thead><tr style="background:#f5f5f0"><th style="padding:7px 10px;text-align:left">Product</th><th style="padding:7px 10px;text-align:center">Qty</th><th style="padding:7px 10px;text-align:right">Unit cost</th><th style="padding:7px 10px;text-align:right">Total</th></tr></thead><tbody>'
     +iRows
     +'</tbody></table>'
     +'<div style="text-align:right;font-size:13px;font-weight:700;margin-bottom:14px">PO Total: '+f(po.total)+' | Paid: '+f(paidSoFar)+' | Owed: '+f(owed)+'</div>'
     +(iRows?'<div style="margin-bottom:14px"><div style="font-size:12px;font-weight:700;margin-bottom:6px">Payments</div><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="background:#f9f9f6"><th style="padding:5px 8px;text-align:left">Amount</th><th style="padding:5px 8px;text-align:left">Method</th><th style="padding:5px 8px;text-align:left">Note</th><th style="padding:5px 8px;text-align:left">Date</th>'+(can('delete')||can('delete_payment')?'<th></th>':'')+'</tr></thead><tbody>'+payRows+'</tbody></table></div>':'')
     +'<div style="margin-bottom:14px;background:#f9f9f6;border-radius:8px;padding:12px"><div style="font-size:12px;font-weight:700;margin-bottom:8px">Record payment to supplier</div><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px"><input type="number" id="pop-amt" placeholder="Amount" style="padding:7px;border:1px solid #ddd;border-radius:6px;font-size:12px"><select id="pop-meth" style="padding:7px;border:1px solid #ddd;border-radius:6px;font-size:12px"><option>Cash</option><option>Bank transfer</option><option>Cheque</option><option>Instapay</option></select></div><input id="pop-note" placeholder="Note (optional)" style="width:100%;padding:7px;border:1px solid #ddd;border-radius:6px;font-size:12px;box-sizing:border-box;margin-bottom:8px"><button onclick="savePOPayment(\''+poId+'\')" style="padding:7px 16px;font-size:12px;border:none;border-radius:7px;background:#1D9E75;color:#fff;cursor:pointer;font-weight:600">Save payment</button></div>'
+    +'<div id="pur-fin-box" style="margin-bottom:14px"></div>'
     +(canEditCost?'<button onclick="financeConfirmPO(\''+poId+'\')" style="width:100%;padding:10px 16px;font-size:13px;border:none;border-radius:8px;background:'+(isDraft?'#185FA5':'#854F0B')+';color:#fff;cursor:pointer;font-weight:700;margin-bottom:8px">✓ '+(isDraft?'تأكيد الطلب وحفظ الأسعار':'حفظ تعديل الأسعار')+'</button>':'')
     +(po.status==='pending'||po.status==='partial'?'<button onclick="markDelivered(\''+poId+'\')" style="padding:8px 16px;font-size:12px;border:none;border-radius:8px;background:#1D9E75;color:#fff;cursor:pointer;font-weight:600;margin-bottom:8px">'+t('markdelivered')+'</button> ':'' )
     +'<div style="text-align:right"><button id="pod-cancel" style="padding:8px 16px;font-size:12px;border:1px solid #ccc;border-radius:8px;background:#fff;cursor:pointer">Close</button></div>'
   +'</div>';
   overlay.innerHTML=html;document.body.appendChild(overlay);
+  purFinRender(poId);
   var podClose=document.getElementById('pod-close');if(podClose)podClose.onclick=function(){overlay.remove();};
   var podCancel=document.getElementById('pod-cancel');if(podCancel)podCancel.onclick=function(){overlay.remove();};
 }
@@ -6005,33 +6058,30 @@ async function savePOPayment(poId){
   if(!amt){toast('Enter amount',true);return;}
   var meth=document.getElementById('pop-meth')?.value;
   var note=document.getElementById('pop-note')?.value;
-  var{error}=await db.from('po_payments').insert({po_id:poId,amount:amt,method:meth,note:note});
-  if(error){toast('Error: '+error.message,true);return;}
-  toast('Payment saved!');
+  if(!window._popKey)window._popKey=purKey();
+  var pr=await db.rpc('fin_supplier_payment',{p_po_id:poId,p_amount:amt,p_method:meth,p_note:note||null,p_client_key:window._popKey});
+  if(pr.error){toast(pr.error.message,true);return;}
+  window._popKey=null;
+  toast(pr.data.duplicate?'هذه الدفعة مسجّلة من قبل':(pr.data.posted?'تم تسجيل الدفعة وترحيل قيدها':'تم تسجيل الدفعة كمسودة — تنتظر المراجعة والترحيل'));
+  if(typeof loadPur==='function')loadPur();
   document.querySelectorAll('.po-modal').forEach(function(e){e.remove();});
   openPODetail(poId);
 }
 
-async function delPOPay(payId,poId){
-  if(!can('delete')&&!can('delete_payment')){toast('No permission',true);return;}
-  if(!confirm('Delete this payment?'))return;
-  await db.from('po_payments').delete().eq('id',payId);
-  document.querySelectorAll('.po-modal').forEach(function(e){e.remove();});
-  openPODetail(poId);
-}
+async function delPOPay(payId,poId){return deletePOPayment(payId,poId);}
 
 async function markDelivered(poId){
   var{data:items}=await db.from('po_items').select('*').eq('po_id',poId);
   if(!items?.length){toast('No items',true);return;}
+  // AC units: one cost batch per received item at the PO unit cost + stock quantity, in one DB transaction
+  var rcv=await db.rpc('fin_stock_receive_po',{p_po_id:poId});
+  if(rcv.error){toast('خطأ: '+rcv.error.message,true);return;}
   for(var i=0;i<items.length;i++){
     var it=items[i];
     var qr=it.qty||0;
+    if(it.inventory_id)continue;
     // Set qty_received
     await db.from('po_items').update({qty_received:qr}).eq('id',it.id);
-    if(it.inventory_id){
-      var{data:inv}=await db.from('inventory').select('qty').eq('id',it.inventory_id).single();
-      if(inv)await db.from('inventory').update({qty:(inv.qty||0)+qr}).eq('id',it.inventory_id);
-    }
     if(it.spare_part_id){
       var{data:sp}=await db.from('spare_parts').select('qty').eq('id',it.spare_part_id).single();
       if(sp)await db.from('spare_parts').update({qty:(sp.qty||0)+qr}).eq('id',it.spare_part_id);
@@ -6048,12 +6098,14 @@ async function deletePO(poId){
   if(!can('delete')){toast('No permission to delete',true);return;}
   if(!confirm('Delete this purchase order?'))return;
   // Restore inventory if PO was received
+  // AC units: cancel the cost batches of this PO (refused if any unit of them was sold)
+  var cxl=await db.rpc('fin_stock_cancel_po',{p_po_id:poId});
+  if(cxl.error){toast('خطأ: '+cxl.error.message,true);return;}
   var{data:poToDelete}=await db.from('purchase_orders').select('status').eq('id',poId).single();
   if(poToDelete&&(poToDelete.status==='received'||poToDelete.status==='partial')){
     var{data:poItemsDel}=await db.from('po_items').select('inventory_id,spare_part_id,qty,qty_received').eq('po_id',poId);
     for(var di=0;di<(poItemsDel||[]).length;di++){
       var pit=poItemsDel[di];var qr=pit.qty_received||pit.qty||0;
-      if(pit.inventory_id){var{data:inv}=await db.from('inventory').select('qty').eq('id',pit.inventory_id).single();if(inv)await db.from('inventory').update({qty:(inv.qty||0)-qr}).eq('id',pit.inventory_id);}
       if(pit.spare_part_id){var{data:sp}=await db.from('spare_parts').select('qty').eq('id',pit.spare_part_id).single();if(sp)await db.from('spare_parts').update({qty:(sp.qty||0)-qr}).eq('id',pit.spare_part_id);}
     }
   }
@@ -6063,52 +6115,205 @@ async function deletePO(poId){
   toast(t('porderdeleted'));loadPur();
 }
 
-async function returnProducts(poId){
-  var{data:po}=await db.from('purchase_orders').select('*').eq('id',poId).single();
-  var{data:items}=await db.from('po_items').select('*').eq('po_id',poId);
-  if(!po||!items?.length){toast('No items to return',true);return;}
-  var alreadyReturned={};var totalAlreadyReturned=0;
-  (po.notes||'').split('\n').forEach(function(line){var m=line.match(/\[RET:([^:]+):(\d+)\]/);if(m){alreadyReturned[m[1]]=(alreadyReturned[m[1]]||0)+parseInt(m[2]);totalAlreadyReturned+=parseInt(m[2]);}});
-  var invIds=items.map(function(i){return i.inventory_id;}).filter(Boolean);var invMap={};
-  if(invIds.length){var{data:invData}=await db.from('inventory').select('id,brand,model,hp,qty').in('id',invIds);(invData||[]).forEach(function(inv){invMap[inv.id]={name:inv.brand+' '+inv.model+' '+inv.hp,qty:inv.qty};});}
-  var totalCanReturn=items.reduce(function(a,it){return a+Math.max(0,it.qty-(alreadyReturned[it.id]||0));},0);
-  if(totalCanReturn===0){toast('All items already returned',true);return;}
-  document.querySelectorAll('.po-modal,.receive-modal,.return-modal').forEach(function(e){e.remove();});
-  var overlay=document.createElement('div');overlay.className='return-modal';
-  overlay.style.cssText='position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,.5);z-index:9000;display:flex;align-items:center;justify-content:center';
-  overlay.onclick=function(e){if(e.target===overlay)overlay.remove();};
-  var html='<div style="background:#fff;border-radius:14px;padding:24px;width:520px;max-width:95vw;max-height:90vh;overflow-y:auto;box-shadow:0 10px 40px rgba(0,0,0,.25)">';
-  html+='<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px"><div style="font-size:15px;font-weight:700;color:#A32D2D">Return products to supplier</div><button id="ret-close" style="border:none;background:none;font-size:22px;cursor:pointer">&#10005;</button></div>';
-  html+='<div style="font-size:12px;color:#888;margin-bottom:12px">'+po.po_num+'</div>';
-  html+='<table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:12px"><thead><tr style="background:#f9f9f6"><th style="padding:7px 10px;text-align:left">Product</th><th style="padding:7px 10px;text-align:center">Ordered</th><th style="padding:7px 10px;text-align:center">Returned</th><th style="padding:7px 10px;text-align:center">Return now</th></tr></thead><tbody>';
-  items.forEach(function(it){var inv=invMap[it.inventory_id]||{name:'Unknown',qty:0};var prevRet=alreadyReturned[it.id]||0;var maxNow=Math.max(0,Math.min(it.qty-prevRet,inv.qty));var allRet=prevRet>=it.qty;html+='<tr><td style="padding:7px 10px'+(allRet?';opacity:.5':'')+'">'+inv.name+(allRet?' <span style="font-size:10px;color:#A32D2D">(fully returned)</span>':'')+'</td><td style="padding:7px 10px;text-align:center;color:#888">'+it.qty+'</td><td style="padding:7px 10px;text-align:center;color:#A32D2D;font-weight:700">'+prevRet+'</td><td style="padding:7px 10px;text-align:center">'+(allRet?'<span style="color:#888;font-size:11px">done</span>':'<input type="number" id="ret-'+it.id+'" value="0" min="0" max="'+maxNow+'" style="width:60px;text-align:center;border:1px solid #ccc;border-radius:5px;padding:3px"> / '+maxNow)+'</td></tr>';});
-  html+='</tbody></table>';
-  html+='<div style="margin-bottom:12px"><label style="font-size:12px;color:#888">Return reason</label><input id="ret-reason" placeholder="e.g. Defective..." style="width:100%;padding:7px;border:1px solid #ccc;border-radius:7px;font-size:12px;box-sizing:border-box;margin-top:4px"></div>';
-  html+='<div style="display:flex;gap:8px;justify-content:flex-end"><button id="ret-cancel" style="padding:8px 16px;font-size:12px;border:1px solid #ccc;border-radius:7px;background:#fff;cursor:pointer">Cancel</button><button id="ret-save" style="padding:8px 16px;font-size:12px;border:1px solid #E24B4A;border-radius:7px;background:#E24B4A;color:#fff;cursor:pointer;font-weight:600">Confirm return</button></div>';
-  html+='</div>';
-  overlay.innerHTML=html;document.body.appendChild(overlay);
-  document.getElementById('ret-close').onclick=function(){overlay.remove();};
-  document.getElementById('ret-cancel').onclick=function(){overlay.remove();};
-  document.getElementById('ret-save').onclick=async function(){
-    var btn2=document.getElementById('ret-save');btn2.disabled=true;btn2.textContent='Processing...';
-    var reason=(document.getElementById('ret-reason')?.value||'').trim();var totalReturned=0;var newReturnLines='';
-    for(var k=0;k<items.length;k++){
-      var it=items[k];var prevRet2=alreadyReturned[it.id]||0;var maxNow2=Math.max(0,it.qty-prevRet2);
-      var retQty=Math.min(parseInt(document.getElementById('ret-'+it.id)?.value)||0,maxNow2);
-      if(retQty<=0)continue;totalReturned+=retQty;newReturnLines+='[RET:'+it.id+':'+retQty+']';
-      if(it.inventory_id){var{data:inv2}=await db.from('inventory').select('qty').eq('id',it.inventory_id).single();if(inv2)await db.from('inventory').update({qty:Math.max(0,(inv2.qty||0)-retQty)}).eq('id',it.inventory_id);}
-    }
-    if(totalReturned===0){toast('Enter quantity to return',true);btn2.disabled=false;btn2.textContent='Confirm return';return;}
-    var dateStr=new Date().toLocaleDateString('en-GB');
-    var visibleNote='RETURN '+dateStr+': '+totalReturned+' unit(s) returned'+(reason?' — '+reason:'');
-    var updatedNotes=(po.notes||'')+('\n'+visibleNote+'\n'+newReturnLines);
-    var totalOrderedQty=items.reduce(function(a,it2){return a+it2.qty;},0);
-    var totalReturnedAll=totalAlreadyReturned+totalReturned;
-    var newStatus=totalReturnedAll>=totalOrderedQty?'returned':'partial_return';
-    await db.from('purchase_orders').update({notes:updatedNotes,status:newStatus}).eq('id',poId);
-    overlay.remove();toast(totalReturned+' unit(s) returned');loadPur();
-  };
+// ── PURCHASE ACCOUNTING: supplier invoice, payments, returns, refunds, statement ─────
+function purKey(){return (window.crypto&&crypto.randomUUID)?crypto.randomUUID():('k'+Date.now()+Math.random().toString(16).slice(2));}
+function purEsc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+function purN(v){return (Math.round((Number(v)||0)*100)/100).toLocaleString('en-US');}
+function purCanApprove(){return !!(CU&&['owner','finance','finance_manager'].includes(CU.role));}
+var PUR_ST={draft:['مسودة','#854F0B'],posted:['معتمد / مرحّل','#0F6E56'],cancelled:['ملغى','#A32D2D']};
+var PUR_SET={supplier_credit:'خصم من مستحقات المورد',refund:'استرداد نقدي / بنكي'};
+var PUR_KIND={invoice:'فاتورة',return_credit:'إشعار خصم (مرتجع)',payment:'دفعة',advance:'مقدم',advance_applied:'تطبيق مقدم',refund:'استرداد',payment_reversal:'عكس دفعة'};
+function purBadge(st){var s=PUR_ST[st]||[st,'#888'];return '<span style="font-size:10px;font-weight:700;padding:2px 7px;border-radius:5px;background:'+s[1]+'22;color:'+s[1]+'">'+s[0]+'</span>';}
+function purAsk(title,ph){
+  return new Promise(function(res){
+    var ov=document.createElement('div');ov.className='pur-ask';
+    ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:10050;display:flex;align-items:center;justify-content:center;padding:16px';
+    ov.innerHTML='<div dir="rtl" style="background:#fff;border-radius:12px;padding:20px;width:420px;max-width:95vw"><div style="font-size:14px;font-weight:800;margin-bottom:10px">'+purEsc(title)+'</div>'
+      +'<input id="pur-ask-inp" placeholder="'+purEsc(ph||'')+'" style="width:100%;box-sizing:border-box;padding:9px;border:1px solid #ccc;border-radius:8px;font-size:13px;margin-bottom:12px">'
+      +'<div style="display:flex;gap:8px;justify-content:flex-start"><button id="pur-ask-ok" style="background:#0F6E56;color:#fff;border:none;border-radius:8px;padding:8px 18px;font-weight:700;cursor:pointer">تأكيد</button><button id="pur-ask-no" style="background:#fff;border:1px solid #ccc;border-radius:8px;padding:8px 18px;cursor:pointer">رجوع</button></div></div>';
+    document.body.appendChild(ov);
+    document.getElementById('pur-ask-ok').onclick=function(){var v=(document.getElementById('pur-ask-inp').value||'').trim();ov.remove();res(v);};
+    document.getElementById('pur-ask-no').onclick=function(){ov.remove();res(null);};
+  });
 }
+async function purInfo(poId){var r=await db.rpc('fin_po_purchase_info',{p_po_id:poId});if(r.error)return {error:r.error.message};return r.data;}
+async function purFinRender(poId){
+  var box=document.getElementById('pur-fin-box');if(!box)return;
+  box.innerHTML='<div style="color:#999;font-size:12px;padding:8px">جاري تحميل البيانات المحاسبية…</div>';
+  var d=await purInfo(poId);
+  if(d.error){box.innerHTML='<div style="font-size:12px;color:#888;padding:8px;background:#f7f6f1;border-radius:8px">البيانات المحاسبية للمشتريات: '+purEsc(d.error)+'</div>';return;}
+  window._purInfo=d;window._popKey=purKey();
+  var ap=d.can_approve,inv=d.invoice,sup=d.supplier,B=d.batches||[],R=d.returns||[],P=d.payments||[],F=d.refunds||[];
+  var cell='padding:5px 8px;font-size:12px';
+  var h='<div dir="rtl" style="border:1px solid #e3e1d6;border-radius:10px;padding:12px;background:#fbfaf6">';
+  h+='<div style="font-size:13px;font-weight:800;margin-bottom:8px">المحاسبة: الفاتورة والمدفوعات والمرتجعات</div>';
+  // balances strip
+  var pay=sup?Number(sup.payable_po)||0:0,adv=sup?Number(sup.advance_po)||0:0;
+  h+='<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">'
+    +'<div style="flex:1;min-width:150px;background:#fff;border:1px solid #eee;border-radius:8px;padding:8px"><div style="font-size:10px;color:#888">استلامات غير مفوترة (22403) لهذا الأمر</div><div style="font-size:14px;font-weight:800">'+purN(d.grni_balance)+'</div></div>'
+    +'<div style="flex:1;min-width:150px;background:#fff;border:1px solid #eee;border-radius:8px;padding:8px"><div style="font-size:10px;color:#888">رصيد المورد على هذا الأمر'+(sup?' ('+sup.account+')':'')+'</div><div style="font-size:14px;font-weight:800;color:'+(pay>0?'#A32D2D':(pay<0?'#0F6E56':'#333'))+'">'+(pay>0?'مستحق له '+purN(pay):(pay<0?'مستحق استرداده '+purN(-pay):'لا شيء'))+'</div></div>'
+    +'<div style="flex:1;min-width:150px;background:#fff;border:1px solid #eee;border-radius:8px;padding:8px"><div style="font-size:10px;color:#888">مقدم للمورد (12203) على هذا الأمر</div><div style="font-size:14px;font-weight:800">'+purN(adv)+'</div></div></div>';
+  if(!sup)h+='<div style="font-size:11px;color:#A32D2D;margin-bottom:8px">أمر الشراء غير مربوط بمورد مسجّل — لا يمكن تسجيل فاتورة أو دفعات قبل ربطه.</div>';
+  // invoice
+  h+='<div style="background:#fff;border:1px solid #eee;border-radius:8px;padding:10px;margin-bottom:10px"><div style="font-size:12px;font-weight:700;margin-bottom:6px">فاتورة المورد</div>';
+  if(inv){h+='<div style="font-size:12px;color:#0F6E56;font-weight:700">مسجّلة: رقم '+purEsc(inv.invoice_no)+' · '+purEsc(inv.invoice_date)+' · '+purN(inv.amount)+' · قيد '+purEsc(inv.entry_num)+'</div>';}
+  else{
+    var why=d.has_spare_parts?'فواتير أوامر شراء قطع الغيار غير مدعومة حالياً — هذه المرحلة للأجهزة فقط':!B.length?'لم يُستلم الأمر بعد':(!d.fully_received?'الاستلام غير مكتمل':(d.has_draft_return?'توجد مسودة مرتجع — اعتمدها أو ألغها أولاً':(Number(d.expected_invoice)<=0?'لا توجد قيمة صافية للفوترة':'')));
+    h+='<div style="font-size:12px;margin-bottom:6px">غير مسجّلة · القيمة المتوقعة (صافي المستلم − المرتجع بالتكلفة): <b>'+purN(d.expected_invoice)+'</b></div>';
+    if(why)h+='<div style="font-size:11px;color:#854F0B">'+why+'</div>';
+    else if(!ap)h+='<div style="font-size:11px;color:#888">تسجيل الفاتورة للمالك والحسابات.</div>';
+    else h+='<div style="display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:6px;align-items:center"><input id="pinv-no" placeholder="رقم الفاتورة" style="padding:7px;border:1px solid #ddd;border-radius:6px;font-size:12px"><input id="pinv-date" type="date" value="'+new Date().toISOString().slice(0,10)+'" style="padding:7px;border:1px solid #ddd;border-radius:6px;font-size:12px"><input id="pinv-amt" type="number" value="'+(Number(d.expected_invoice)||0)+'" style="padding:7px;border:1px solid #ddd;border-radius:6px;font-size:12px"><button onclick="purInvoice(\''+poId+'\')" style="background:#185FA5;color:#fff;border:none;border-radius:6px;padding:8px 12px;font-size:12px;font-weight:700;cursor:pointer">تسجيل فاتورة المورد</button></div><div style="font-size:10px;color:#888;margin-top:4px">تُرفض أي قيمة لا تطابق المتوقع بالضبط.</div>';
+  }
+  h+='</div>';
+  if(ap&&!inv&&B.length)h+='<div style="margin-bottom:10px"><input id="po-cost-reason" placeholder="سبب تصحيح السعر (إلزامي عند تغيير سعر بند مستلَم، قبل الفاتورة وقبل أي بيع)" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ddd;border-radius:6px;font-size:12px"></div>';
+  // payments
+  if(P.length){h+='<div style="font-size:12px;font-weight:700;margin-bottom:4px">الحالة المحاسبية للدفعات</div><table style="width:100%;border-collapse:collapse;margin-bottom:10px;background:#fff">';
+    P.forEach(function(p){var st=p.state==='posted'?purBadge('posted'):(p.state==='draft'?purBadge('draft'):'<span style="font-size:10px;color:#888">قديمة بلا قيد</span>');
+      var canC=p.state==='draft'||ap;
+      h+='<tr style="border-bottom:1px solid #f0efe8"><td style="'+cell+'">'+purEsc(p.date)+'</td><td style="'+cell+';font-weight:700">'+purN(p.amount)+'</td><td style="'+cell+'">'+purEsc(p.method||'')+'</td><td style="'+cell+'">'+st+(Number(p.to_advance)>0?' <span style="font-size:10px;color:#666">مقدم '+purN(p.to_advance)+'</span>':'')+'</td><td style="'+cell+';color:#888">'+purEsc(p.entry_num||'')+'</td><td style="'+cell+'">'+(canC?'<button onclick="purPayCancel(\''+p.id+'\',\''+poId+'\',\''+p.state+'\')" style="font-size:10px;padding:2px 8px;border:1px solid #A32D2D;border-radius:5px;background:#fff0f0;color:#A32D2D;cursor:pointer">'+(p.state==='posted'?'عكس':'إلغاء')+'</button>':'')+'</td></tr>';});
+    h+='</table>';}
+  // returns
+  h+='<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><div style="font-size:12px;font-weight:700">مرتجعات المشتريات ('+R.length+')</div>'
+    +(B.some(function(b){return Number(b.remaining)-Number(b.in_drafts)>0;})?'<button onclick="returnProducts(\''+poId+'\')" style="background:#A32D2D;color:#fff;border:none;border-radius:6px;padding:6px 12px;font-size:11px;font-weight:700;cursor:pointer">مرتجع للمورد</button>':'')+'</div>';
+  if(!R.length)h+='<div style="font-size:11px;color:#aaa;padding:6px 0">لا توجد مرتجعات على هذا الأمر</div>';
+  var refundable=Math.max(-pay,0)+Math.max(adv,0);
+  R.forEach(function(r){
+    var left=(Number(r.total)||0)-(Number(r.refunded)||0);var canRef=Math.min(left,refundable);
+    h+='<div style="background:#fff;border:1px solid #eee;border-radius:8px;padding:8px;margin-bottom:6px"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center"><div style="font-size:12px"><b>'+purEsc(r.return_num)+'</b> '+purBadge(r.status)+' · <b>'+purN(r.total)+'</b> · '+(PUR_SET[r.settlement]||'')+(r.invoice_state?' · '+(r.invoice_state==='invoiced'?'بعد الفاتورة':'قبل الفاتورة'):'')+(r.entry_num?' · قيد '+purEsc(r.entry_num):'')+'</div>'
+      +'<div style="display:flex;gap:6px">'+(r.status==='draft'&&ap?'<button onclick="purRetApprove(\''+r.id+'\',\''+poId+'\')" style="background:#0F6E56;color:#fff;border:none;border-radius:6px;padding:5px 10px;font-size:11px;font-weight:700;cursor:pointer">اعتماد وترحيل</button>':'')
+      +(r.status==='draft'?'<button onclick="purRetCancel(\''+r.id+'\',\''+poId+'\')" style="background:#fff;border:1px solid #ccc;border-radius:6px;padding:5px 10px;font-size:11px;cursor:pointer">إلغاء المسودة</button>':'')+'</div></div>'
+      +'<div style="font-size:11px;color:#666;margin-top:3px">'+(r.lines||[]).map(function(l){return purEsc(l.label)+' '+purN(l.qty)+' × '+purN(l.unit_cost);}).join('، ')+' · السبب: '+purEsc(r.reason)+' · أنشأه '+purEsc(r.created_by||'')+(r.approved_by?' · اعتمده '+purEsc(r.approved_by):'')+'</div>'
+      +(r.status==='posted'?'<div style="font-size:11px;margin-top:4px">المسترد: <b>'+purN(r.refunded)+'</b> من '+purN(r.total)+'</div>':'')
+      +(r.status==='posted'&&left>0.005&&canRef<=0.005?'<div style="font-size:11px;color:#888;margin-top:4px">لا يوجد مبلغ قابل للاسترداد حالياً: قيمة المرتجع خُصمت من مستحقات المورد أو لا يوجد مقدم له على هذا الأمر.</div>':'')
+      +(r.status==='posted'&&ap&&canRef>0.005?'<div style="font-size:11px;color:#185FA5;margin-top:4px">القابل للاسترداد الآن: <b>'+purN(canRef)+'</b></div><div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap"><input id="rf-amt-'+r.id+'" type="number" max="'+canRef+'" placeholder="المبلغ المستلم فعلاً" style="flex:1;min-width:120px;padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px"><select id="rf-meth-'+r.id+'" style="padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px"><option value="Cash">الخزينة (131)</option><option value="Bank Transfer">البنك (13201)</option></select><button onclick="purRefund(\''+r.id+'\',\''+poId+'\')" style="background:#185FA5;color:#fff;border:none;border-radius:6px;padding:6px 12px;font-size:11px;font-weight:700;cursor:pointer">تسجيل استرداد</button></div>':'')
+      +'</div>';
+  });
+  if(F.length){h+='<div style="font-size:12px;font-weight:700;margin:6px 0 4px">الاستردادات المسجّلة</div>';F.forEach(function(x){h+='<div style="font-size:11px;color:#444">'+purEsc(x.date)+' · '+purN(x.amount)+' · '+(x.cash_account==='13201'?'البنك':'الخزينة')+' · مرتجع '+purEsc(x.return_num)+' · قيد '+purEsc(x.entry_num)+'</div>';});}
+  h+='</div>';box.innerHTML=h;
+}
+function purReopen(poId){document.querySelectorAll('.po-modal').forEach(function(e){e.remove();});openPODetail(poId);if(typeof loadPur==='function')loadPur();}
+async function purInvoice(poId){
+  var no=(document.getElementById('pinv-no')?.value||'').trim(),dt=document.getElementById('pinv-date')?.value,am=parseFloat(document.getElementById('pinv-amt')?.value);
+  if(!no){toast('اكتب رقم فاتورة المورد',true);return;}
+  var r=await db.rpc('fin_supplier_invoice_post',{p_po_id:poId,p_invoice_no:no,p_invoice_date:dt,p_amount:am});
+  if(r.error){toast(r.error.message,true);return;}
+  toast('تم تسجيل الفاتورة بمبلغ '+purN(r.data.amount)+(Number(r.data.advance_applied)>0?' · طُبّق مقدم '+purN(r.data.advance_applied):''));purReopen(poId);
+}
+async function purPayCancel(payId,poId,state){
+  var why=null;
+  if(state==='posted'){why=await purAsk('سبب عكس الدفعة المرحّلة','مثال: دفعة مسجلة بالخطأ');if(why===null)return;if(!why){toast('اكتب سبب عكس الدفعة',true);return;}}
+  var r=await db.rpc('fin_supplier_payment_cancel',{p_payment_id:payId,p_reason:why});
+  if(r.error){toast(r.error.message,true);return;}
+  toast(r.data.cancelled==='reversed'?'تم عكس الدفعة بقيد عكسي':'تم إلغاء الدفعة');purReopen(poId);
+}
+async function purRetApprove(id,poId){
+  var r=await db.rpc('fin_purchase_return_approve',{p_return_id:id});
+  if(r.error){toast(r.error.message,true);return;}
+  toast('تم اعتماد وترحيل المرتجع '+r.data.return_num+' بقيمة '+purN(r.data.total));purReopen(poId);
+}
+async function purRetCancel(id,poId){
+  var r=await db.rpc('fin_purchase_return_cancel',{p_return_id:id});
+  if(r.error){toast(r.error.message,true);return;}
+  toast('تم إلغاء مسودة المرتجع');purReopen(poId);
+}
+async function purRefund(retId,poId){
+  var el=document.getElementById('rf-amt-'+retId);var am=parseFloat(el?.value);
+  if(!(am>0)){toast('اكتب المبلغ المستلم فعلاً',true);return;}
+  if(!el.dataset.key)el.dataset.key=purKey();
+  var r=await db.rpc('fin_supplier_refund',{p_return_id:retId,p_amount:am,p_method:document.getElementById('rf-meth-'+retId)?.value||'Cash',p_client_key:el.dataset.key});
+  if(r.error){toast(r.error.message,true);return;}
+  toast(r.data.duplicate?'هذا الاسترداد مسجّل من قبل':'تم تسجيل استرداد '+purN(r.data.amount));purReopen(poId);
+}
+async function returnProducts(poId){
+  var d=await purInfo(poId);
+  if(d.error){toast(d.error,true);return;}
+  var B=(d.batches||[]);
+  if(!B.length){toast('لا توجد دفعات مستلمة على هذا الأمر',true);return;}
+  document.querySelectorAll('.pur-ret-modal').forEach(function(e){e.remove();});
+  var ov=document.createElement('div');ov.className='pur-ret-modal';ov.dataset.key=purKey();
+  ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px';
+  var th=function(x){return '<th style="padding:6px 8px;font-size:11px;color:#666;text-align:center">'+x+'</th>';};
+  var rows=B.map(function(b){var free=Number(b.remaining)-Number(b.in_drafts);
+    return '<tr style="border-bottom:1px solid #f0efe8"><td style="padding:6px 8px;font-size:12px;text-align:right">'+purEsc(b.label)+'</td>'
+      +'<td style="padding:6px 8px;text-align:center">'+purN(b.received)+'</td><td style="padding:6px 8px;text-align:center">'+purN(b.sold)+'</td><td style="padding:6px 8px;text-align:center">'+purN(b.returned)+'</td>'
+      +'<td style="padding:6px 8px;text-align:center;font-weight:800;color:'+(free>0?'#0F6E56':'#A32D2D')+'">'+purN(free)+(Number(b.in_drafts)>0?'<div style="font-size:9px;color:#854F0B;font-weight:400">في مسودات '+purN(b.in_drafts)+'</div>':'')+'</td>'
+      +'<td style="padding:6px 8px;text-align:center">'+purN(b.unit_cost)+'</td>'
+      +'<td style="padding:6px 8px;text-align:center"><input type="number" min="0" max="'+free+'" value="0" class="pr-q" data-item="'+b.po_item_id+'" data-cost="'+b.unit_cost+'" data-max="'+free+'" '+(free>0?'':'disabled')+' oninput="purRetCalc()" style="width:64px;padding:5px;border:1px solid #ddd;border-radius:6px;text-align:center"></td>'
+      +'<td style="padding:6px 8px;text-align:center;font-weight:700" class="pr-line">0</td></tr>';}).join('');
+  ov.innerHTML='<div dir="rtl" style="background:#fff;border-radius:14px;padding:22px;width:760px;max-width:96vw;max-height:88vh;overflow-y:auto">'
+    +'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><div style="font-size:15px;font-weight:800;color:#A32D2D">مرتجع مشتريات للمورد</div><button onclick="this.closest(\'.pur-ret-modal\').remove()" style="border:none;background:none;font-size:20px;cursor:pointer">×</button></div>'
+    +'<div style="font-size:12px;color:#666;margin-bottom:10px">'+purEsc(d.po.po_num)+' · المورد: '+purEsc(d.po.supplier_name||'-')+' · فاتورة المورد: <b>'+(d.invoice?'مسجّلة ('+purEsc(d.invoice.invoice_no)+') — المرتجع يُخصم من مستحقات المورد':'غير مسجّلة — المرتجع يعكس الاستلام غير المفوتر ولا ينشئ مستحقاً')+'</b></div>'
+    +'<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px;min-width:640px"><thead><tr style="background:#f7f6f1">'+'<th style="padding:6px 8px;font-size:11px;color:#666;text-align:right">الدفعة / الصنف</th>'+th('المستلم')+th('المباع')+th('مرتجع سابقاً')+th('القابل للإرجاع')+th('تكلفة الوحدة')+th('كمية المرتجع')+th('الإجمالي')+'</tr></thead><tbody>'+rows+'</tbody>'
+    +'<tfoot><tr style="background:#faf9f5;font-weight:800"><td colspan="7" style="padding:8px;text-align:left">إجمالي المرتجع بتكلفة الدفعات الأصلية</td><td id="pr-total" style="padding:8px;text-align:center;color:#A32D2D">0</td></tr></tfoot></table></div>'
+    +'<div style="display:grid;grid-template-columns:2fr 1fr;gap:8px;margin-top:12px"><div><label style="font-size:11px;color:#666">سبب المرتجع (إلزامي)</label><input id="pr-reason" placeholder="مثال: عيب صناعة / شحنة تالفة" style="width:100%;box-sizing:border-box;padding:8px;border:1px solid #ddd;border-radius:6px;font-size:12px"></div>'
+    +'<div><label style="font-size:11px;color:#666">طريقة التسوية</label><select id="pr-settle" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px;font-size:12px"><option value="supplier_credit">خصم من مستحقات المورد</option><option value="refund">استرداد نقدي / بنكي</option></select></div></div>'
+    +'<div style="font-size:10px;color:#888;margin-top:6px;line-height:1.7">المسودة لا تخصم من المخزون. الخصم وحركة المخزون والقيد تتم عند الاعتماد فقط (المالك والحسابات). الاسترداد النقدي يُسجَّل لاحقاً عند استلام المبلغ فعلاً.</div>'
+    +'<div style="display:flex;gap:8px;justify-content:flex-start;margin-top:14px"><button id="pr-save" onclick="purRetSave(\''+poId+'\',false)" style="background:#854F0B;color:#fff;border:none;border-radius:8px;padding:9px 16px;font-size:12px;font-weight:700;cursor:pointer">حفظ كمسودة</button>'
+    +(d.can_approve?'<button id="pr-approve" onclick="purRetSave(\''+poId+'\',true)" style="background:#0F6E56;color:#fff;border:none;border-radius:8px;padding:9px 16px;font-size:12px;font-weight:700;cursor:pointer">اعتماد وترحيل</button>':'')
+    +'<button onclick="this.closest(\'.pur-ret-modal\').remove()" style="background:#fff;border:1px solid #ccc;border-radius:8px;padding:9px 16px;font-size:12px;cursor:pointer">رجوع</button></div></div>';
+  document.body.appendChild(ov);
+}
+function purRetCalc(){
+  var tot=0;document.querySelectorAll('.pur-ret-modal .pr-q').forEach(function(i){var q=Math.max(0,parseInt(i.value)||0);var v=q*(Number(i.dataset.cost)||0);tot+=v;var c=i.closest('tr').querySelector('.pr-line');if(c)c.textContent=purN(v);});
+  var t=document.getElementById('pr-total');if(t)t.textContent=purN(tot);
+}
+async function purRetSave(poId,approve){
+  var ov=document.querySelector('.pur-ret-modal');if(!ov)return;
+  var lines=[];document.querySelectorAll('.pur-ret-modal .pr-q').forEach(function(i){var q=parseInt(i.value)||0;if(q>0)lines.push({po_item_id:i.dataset.item,qty:q});});
+  if(!lines.length){toast('أدخل كمية للإرجاع',true);return;}
+  var reason=(document.getElementById('pr-reason')?.value||'').trim();
+  if(!reason){toast('سبب المرتجع إلزامي',true);return;}
+  var r=await db.rpc('fin_purchase_return_save',{p_po_id:poId,p_lines:lines,p_reason:reason,p_settlement:document.getElementById('pr-settle')?.value,p_client_key:ov.dataset.key});
+  if(r.error){toast(r.error.message,true);return;}
+  if(approve){var a=await db.rpc('fin_purchase_return_approve',{p_return_id:r.data.return_id});
+    if(a.error){toast('حُفظت المسودة لكن لم يتم الاعتماد: '+a.error.message,true);ov.remove();purReopen(poId);return;}
+    toast('تم اعتماد وترحيل المرتجع '+a.data.return_num+' بقيمة '+purN(a.data.total));}
+  else toast('تم حفظ مسودة المرتجع '+(r.data.return_num||''));
+  ov.remove();purReopen(poId);
+}
+async function purSupStatement(supId){
+  var box=document.getElementById('sd-fin');if(!box)return;
+  var r=await db.rpc('fin_supplier_statement',{p_supplier_id:supId});
+  if(r.error){box.innerHTML='<div style="font-size:12px;color:#888;padding:8px">كشف حساب المورد: '+purEsc(r.error.message)+'</div>';return;}
+  var d=r.data,net=Number(d.net)||0;
+  var card=function(l,v,c){return '<div style="flex:1;min-width:130px;background:#f7f6f1;border-radius:8px;padding:10px"><div style="font-size:10px;color:#888">'+l+'</div><div style="font-size:15px;font-weight:800;color:'+(c||'#222')+'">'+v+'</div></div>';};
+  var h='<div dir="rtl"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px"><div style="font-size:14px;font-weight:800">كشف حساب المورد <span style="font-size:11px;color:#888;font-weight:400">(حساب '+d.supplier.account+')</span></div>'
+    +'<div style="font-size:12px">نوع المورد: <select id="sd-type" '+((d.can_approve&&!d.has_movements)?'':'disabled')+' onchange="purSupType(\''+supId+'\',this.value)" style="padding:5px;border:1px solid #ddd;border-radius:6px;font-size:12px"><option value="local"'+(d.supplier.type==='local'?' selected':'')+'>محلي (22102)</option><option value="foreign"'+(d.supplier.type==='foreign'?' selected':'')+'>خارجي (22101)</option></select></div></div>'
+    +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">'+card('إجمالي الفواتير',purN(d.invoices))+card('المرتجعات والإشعارات الدائنة',purN(d.return_credits))+card('المدفوعات',purN(d.payments))+card('المبالغ المستردة',purN(d.refunds))+card('رصيد المقدم',purN(d.advance))
+    +card('الرصيد النهائي',net>0.005?'مستحق له '+purN(net):(net<-0.005?'لنا عنده '+purN(-net):'صفر'),net>0.005?'#A32D2D':(net<-0.005?'#0F6E56':'#222'))+'</div>'
+    +(Number(d.draft_payments)>0?'<div style="font-size:11px;color:#854F0B;margin-bottom:6px">دفعات مسودة لم تُرحَّل (غير محسوبة في الرصيد): '+purN(d.draft_payments)+'</div>':'')
+    +(Number(d.returns_before_invoice)>0?'<div style="font-size:11px;color:#666;margin-bottom:6px">مرتجعات قبل الفاتورة (خُصمت من الاستلامات غير المفوترة ولم تنشئ مستحقاً): '+purN(d.returns_before_invoice)+'</div>':'');
+  var td='padding:6px 8px;font-size:12px';
+  h+='<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;min-width:560px"><thead><tr style="background:#f7f6f1"><th style="'+td+';text-align:right">التاريخ</th><th style="'+td+';text-align:right">الحركة</th><th style="'+td+';text-align:right">أمر الشراء</th><th style="'+td+'">مدين</th><th style="'+td+'">دائن</th><th style="'+td+';text-align:right">القيد</th></tr></thead><tbody>'
+    +((d.rows||[]).map(function(x){return '<tr style="border-bottom:1px solid #f0efe8"><td style="'+td+'">'+purEsc(x.date)+'</td><td style="'+td+'">'+(PUR_KIND[x.kind]||x.kind)+(x.bucket==='advance'?' <span style="font-size:10px;color:#888">(مقدمات)</span>':'')+'<div style="font-size:10px;color:#999">'+purEsc(x.note||'')+'</div></td><td style="'+td+'">'+purEsc(x.po_num||'')+'</td><td style="'+td+';text-align:center">'+(Number(x.debit)?purN(x.debit):'')+'</td><td style="'+td+';text-align:center">'+(Number(x.credit)?purN(x.credit):'')+'</td><td style="'+td+';color:#888">'+purEsc(x.entry_num||'')+'</td></tr>';}).join('')||'<tr><td colspan="6" style="text-align:center;padding:16px;color:#aaa">لا توجد حركات محاسبية على هذا المورد</td></tr>')+'</tbody></table></div>';
+  if((d.returns||[]).length){h+='<div style="font-size:13px;font-weight:800;margin:12px 0 6px">سجل مرتجعات المشتريات</div>'+(d.returns).map(function(x){return '<div style="font-size:12px;padding:5px 0;border-bottom:1px solid #f0efe8"><b>'+purEsc(x.return_num)+'</b> '+purBadge(x.status)+' · '+purEsc(x.po_num||'')+' · '+purEsc(x.date)+' · '+purN(x.total)+' · '+(PUR_SET[x.settlement]||'')+' · المسترد '+purN(x.refunded)+' · '+purEsc(x.reason)+'</div>';}).join('');}
+  box.innerHTML=h+'</div>';
+}
+async function purSupType(id,val){
+  var r=await db.from('suppliers').update({supplier_type:val}).eq('id',id);
+  if(r.error){toast(r.error.message,true);}else toast('تم تحديث نوع المورد');
+  purSupStatement(id);
+}
+async function purReconRender(){
+  var box=document.getElementById('pur-recon');if(!box)return;
+  if(!purCanApprove()){box.innerHTML='';return;}
+  var r=await db.rpc('fin_purchase_reconciliation');
+  if(r.error){box.innerHTML='';return;}
+  var d=r.data,s=d.stock,g=d.grni,u=d.suppliers;
+  var ok=function(a,b){return Math.abs((Number(a)||0)-(Number(b)||0))<0.005;};
+  var row=function(l,a,b){var m=ok(a,b);return '<tr style="border-bottom:1px solid #f0efe8"><td style="padding:6px 8px;font-size:12px">'+l+'</td><td style="padding:6px 8px;text-align:center;font-weight:700">'+purN(a)+'</td><td style="padding:6px 8px;text-align:center;font-weight:700">'+purN(b)+'</td><td style="padding:6px 8px;text-align:center;font-weight:800;color:'+(m?'#0F6E56':'#A32D2D')+'">'+(m?'✓ متطابق':'فرق '+purN((Number(a)||0)-(Number(b)||0)))+'</td></tr>';};
+  var pos=(g.pos||[]).filter(function(p){return Math.abs(Number(p.book)||0)>0.005||Math.abs(Number(p.expected)||0)>0.005;});
+  box.innerHTML='<div class="cd" dir="rtl" style="padding:14px;margin-bottom:10px"><div style="font-size:13px;font-weight:800;margin-bottom:8px">مطابقة حسابات المشتريات والمخزون</div>'
+    +'<table style="width:100%;border-collapse:collapse"><thead><tr style="background:#f7f6f1"><th style="padding:6px 8px;font-size:11px;text-align:right;color:#666">البند</th><th style="padding:6px 8px;font-size:11px;color:#666">من الدفاتر</th><th style="padding:6px 8px;font-size:11px;color:#666">من النظام</th><th style="padding:6px 8px;font-size:11px;color:#666">النتيجة</th></tr></thead><tbody>'
+    +row('12402 مخزون أجهزة (شاملاً المسودات) مقابل قيمة دفعات FIFO',s.book_all,s.batches_value)
+    +row('22403 استلامات غير مفوترة مقابل أوامر الشراء غير المفوترة',g.book,g.expected)
+    +row('الموردون 22101/22102 (قيود المشتريات) مقابل السجل الفرعي',u.book_payable_purchase,u.ledger_payable)
+    +row('12203 مقدمات الموردين مقابل السجل الفرعي',u.book_advance,u.ledger_advance)+'</tbody></table>'
+    +(pos.length?'<div style="font-size:11px;color:#666;margin-top:8px">22403 حسب أمر الشراء: '+pos.map(function(p){return '<b>'+purEsc(p.po_num)+'</b> '+purN(p.book)+(ok(p.book,p.expected)?' ✓':' ≠ '+purN(p.expected));}).join(' · ')+'</div>':'')
+    +((s.unjournaled_batches||[]).length?'<div style="font-size:11px;color:#A32D2D;margin-top:6px">دفعات بلا قيد: '+s.unjournaled_batches.length+'</div>':'')
+    +((d.manual_payable_entries||[]).length?'<div style="font-size:11px;color:#854F0B;margin-top:8px;line-height:1.8;background:#FAEEDA;border-radius:6px;padding:8px"><b>قيود يدوية قديمة على حسابات الموردين (خارج دورة المشتريات):</b> '+(d.manual_payable_entries).map(function(m){return 'القيد '+purEsc(m.entry_num)+' بتاريخ '+purEsc(m.date)+' على '+purEsc(m.account)+' '+(Number(m.debit)>0?'مدين '+purN(m.debit):'دائن '+purN(m.credit))+(m.description?' («'+purEsc(m.description)+'»)':' (بدون بيان)');}).join(' · ')+'<br>لم يُعدَّل هذا القيد. لا يخص مورداً محدداً ولا يدخل في السجل الفرعي للموردين، لذلك رصيد حساب الموردين في ميزان المراجعة يختلف عن مجموع أرصدة الموردين بمبلغ '+purN(Math.abs(Number(u.book_payable_other)||0))+'.</div>':'')+'</div>';
+}
+// ── END PURCHASE ACCOUNTING ─────────────────────────────────────────────
 
 async function loadFinStats(){
   try{
@@ -6455,7 +6660,9 @@ function openSD(s){
   var sdcard=document.getElementById('sdcard');if(!sdcard)return;
   sdcard.innerHTML='<div style="display:flex;align-items:center;gap:14px;margin-bottom:14px"><div class="av" style="width:50px;height:50px;font-size:16px">'+ini(s.name)+'</div><div style="font-size:16px;font-weight:700">'+s.name+'</div></div>'
     +'<div class="r2"><div class="fg"><label data-t="phone">Phone</label><div style="padding:4px 0;font-weight:700">'+(s.phone||'-')+'</div></div><div class="fg"><label data-t="taxnumber">Tax number</label><div style="padding:4px 0;font-weight:700">'+(s.tax_number||'-')+'</div></div></div>'
-    +'<div class="fg"><label data-t="address">Address</label><div style="padding:4px 0;font-weight:700">'+(s.address||'-')+'</div></div>';
+    +'<div class="fg"><label data-t="address">Address</label><div style="padding:4px 0;font-weight:700">'+(s.address||'-')+'</div></div>'
+    +'<div id="sd-fin" style="margin-top:16px;border-top:1px solid #eee;padding-top:14px"></div>';
+  if(s.id)purSupStatement(s.id);
 }
 
 function openAS(){
@@ -7014,9 +7221,23 @@ async function saveProd(){
   var hp=document.getElementById('nphp')?.value?.trim();
   if(!br||!md||!hp){toast('Fill brand, model and capacity',true);return;}
   var pid=document.getElementById('np-edit-id')?.value;
+  if(!pid&&(parseInt(document.getElementById('npqt')?.value)||0)!==0){toast('إدخال رصيد افتتاحي لصنف جديد غير متاح حالياً. أضف الصنف بكمية صفر ثم استلم الكمية بأمر شراء.',true);return;}
   var data={brand:br,model:md,hp:hp,unit_type:document.getElementById('nput')?.value,cooling:document.getElementById('npco')?.value,ac_type:document.getElementById('npac')?.value,qty:parseInt(document.getElementById('npqt')?.value)||0,price:parseFloat(document.getElementById('nppr')?.value)||0,low_stock_alert:parseInt(document.getElementById('nplw')?.value)||1};
-  var{error}=pid?await db.from('inventory').update(data).eq('id',pid):await db.from('inventory').insert(data);
-  if(error){toast('Error: '+error.message,true);return;}
+  // purchase cost (owner / accounts only) — logged, never rewrites existing cost batches
+  var canCost=npCostCan();
+  var costV=canCost?(parseFloat(document.getElementById('npcost')?.value)||0):0;
+  var costWhy=canCost?(document.getElementById('npcostwhy')?.value||'').trim():'';
+  var costChanged=canCost&&costV>0&&costV!==(Number(window._npOldCost)||0);
+  if(pid&&costChanged&&!costWhy){toast('اكتب سبب تعديل تكلفة الشراء',true);return;}
+  if(!pid&&canCost&&costV>0)data.cost=costV;
+  var sv=pid?await db.from('inventory').update(data).eq('id',pid).select().single():await db.from('inventory').insert(data).select().single();
+  var error=sv.error;
+  if(error){toast(error.message,true);return;}
+  if(pid&&canCost&&costV>0&&costChanged&&sv.data){
+    var cr=await db.rpc('fin_set_item_cost',{p_inventory_id:sv.data.id,p_cost:costV,p_reason:costWhy});
+    if(cr.error){toast('تم حفظ الصنف لكن لم تُحفظ التكلفة: '+cr.error.message,true);return;}
+    if(cr.data&&Number(cr.data.priced_qty)>0)toast('تم تسجيل دفعة تكلفة لـ '+cr.data.priced_qty+' وحدة بسعر '+costV.toLocaleString());
+  }
   toast(pid?t('productupdated'):t('productsaved'));
   var editId=document.getElementById('np-edit-id');if(editId)editId.value='';
   go('inv',document.getElementById('ni-inv'));

@@ -1115,7 +1115,12 @@ function t(k){
 // ===== TEST / SANDBOX DATABASE (brothercond-test) — NOT the real system =====
 const SU='https://kousycbzbknbwiirkhhb.supabase.co';
 const SK='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtvdXN5Y2J6YmtuYndpaXJraGhiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTIyMjQ4ODksImV4cCI6MjEwNzgwMDg4OX0.44pkmarPXJyusGboQ_h414uzqoEaFVFnfjv5DCc1ScM';
-const db=supabase.createClient(SU,SK);
+function bcToken(){try{return localStorage.getItem('bct_token')||'';}catch(e){return '';}}
+const db=supabase.createClient(SU,SK,{global:{fetch:function(url,opts){
+  opts=opts||{};var h=new Headers(opts.headers||{});var tk=bcToken();
+  if(tk)h.set('x-app-session',tk);
+  opts.headers=h;return fetch(url,opts);
+}}});
 // visible TEST banner so this is never confused with the live system
 window.addEventListener('DOMContentLoaded',function(){
   var b=document.createElement('div');
@@ -1191,13 +1196,13 @@ async function doSignIn(){
   const btn=document.querySelector('.btn.bp[onclick*="doSignIn"]');
   if(btn){btn.textContent=t('loadin');btn.disabled=true;}
   try{
-    const{data,error}=await db.from('users').select('*').eq('username',u).eq('password',p).eq('active',true);
+    const lg=await db.rpc('app_login',{p_username:u,p_password:p});const error=lg.error;const data=(lg.data&&lg.data.token)?[lg.data.user]:[];if(lg.data&&lg.data.token){try{localStorage.setItem('bct_token',lg.data.token);}catch(e){}}
     if(btn){btn.textContent='Sign in';btn.disabled=false;}
     if(error)throw error;
     if(!data||data.length===0){if(errEl){errEl.textContent='Wrong username or password.';errEl.style.display='block';}return;}
     CU=data[0];
     // Save session so page refresh doesn't sign out
-    try{localStorage.setItem('bc_user',JSON.stringify(CU));}catch(e){}
+    try{localStorage.setItem('bct_user',JSON.stringify(CU));}catch(e){}
     document.getElementById('ls').style.display='none';
     document.getElementById('app').classList.remove('h');
     document.getElementById('sname').textContent=CU.full_name;
@@ -1216,7 +1221,7 @@ async function doSignIn(){
   }
 }
 
-function doSignOut(){CU=null;try{localStorage.removeItem('bc_user');}catch(e){}document.getElementById('app').classList.add('h');document.getElementById('ls').style.display='flex';document.getElementById('lp').value='';}
+function doSignOut(){CU=null;try{localStorage.removeItem('bct_user');localStorage.removeItem('bct_token');}catch(e){}document.getElementById('app').classList.add('h');document.getElementById('ls').style.display='flex';document.getElementById('lp').value='';}
 
 function applyRole(){
   const perms=ROLES[CU.role]?.can||[];
@@ -9847,14 +9852,14 @@ function applyTranslations(){
 // Auto-restore login on page load/refresh
 (function restoreSession(){
   try{
-    const saved=localStorage.getItem('bc_user');
+    const saved=localStorage.getItem('bct_user');
     if(!saved)return;
     CU=JSON.parse(saved);
-    if(!CU||!CU.id){localStorage.removeItem('bc_user');return;}
+    if(!CU||!CU.id||!bcToken()){CU=null;localStorage.removeItem('bct_user');return;}
     // Refresh CU from DB in the background so fields like deduction_name stay current
     // without forcing a re-login (cached session may predate new columns).
     (function(){var uid=CU.id;db.from('users').select('*').eq('id',uid).single().then(function(r){
-      if(r&&r.data){CU=r.data;try{localStorage.setItem('bc_user',JSON.stringify(CU));}catch(e){}}
+      if(r&&r.data){CU=r.data;try{localStorage.setItem('bct_user',JSON.stringify(CU));}catch(e){}}
     }).catch(function(){});})();
     document.getElementById('ls').style.display='none';
     document.getElementById('app').classList.remove('h');
@@ -9866,7 +9871,7 @@ function applyTranslations(){
     else go('tasks',document.getElementById('ni-tasks'));
   }catch(e){
     console.log('Session restore error:',e);
-    try{localStorage.removeItem('bc_user');}catch(e2){}
+    try{localStorage.removeItem('bct_user');}catch(e2){}
   }
 })();
 </script>

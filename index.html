@@ -244,7 +244,7 @@ tr.hv:hover td{background:#f5f5f0;cursor:pointer}
 <div class="mn">
 <div class="tb">
   <button class="hamburger" onclick="toggleSidebar()" style="display:none;background:none;border:none;font-size:22px;cursor:pointer;padding:4px 10px;color:#333">&#9776;</button>
-  <div class="tt" id="ptitle">Dashboard</div><span style="font-size:10px;color:#bbb;margin-inline-start:8px">v2026-10-10</span>
+  <div class="tt" id="ptitle">Dashboard</div><span style="font-size:10px;color:#bbb;margin-inline-start:8px">v2026-10-11 TEST</span>
   <div style="display:flex;align-items:center;gap:8px"><div class="lang-btns"><button class="lbtn on" onclick="setLang('en',this)">EN</button><button class="lbtn" onclick="setLang('ar',this)">عربي</button></div><div id="tact" style="display:flex;gap:7px"></div></div>
 </div>
 <div class="ct">
@@ -4712,6 +4712,7 @@ function renderCOA(){
 var _tbView='detail'; // detail | grouped
 var _tbFrom='', _tbTo='';
 async function loadTrialBalance(){
+  COA=[];
   var body=document.getElementById('tb-body');if(!body)return;
   if(!coaCanAccess()){body.innerHTML='<div class="cd" style="padding:30px;text-align:center;color:#A32D2D">غير مسموح</div>';return;}
   body.innerHTML='<div style="padding:20px;text-align:center;color:#888">جاري حساب الميزان...</div>';
@@ -4828,6 +4829,7 @@ function renderTrialBalance(sum){
 var JV_LINES=[]; // working lines for the entry form: {code,debit,credit}
 var JV_LIST=[];  // saved journal entries
 async function loadJournal(){
+  COA=[];
   var body=document.getElementById('jv-body');if(!body)return;
   if(!coaCanAccess()){body.innerHTML='<div class="cd" style="padding:30px;text-align:center;color:#A32D2D">غير مسموح</div>';return;}
   body.innerHTML='<div style="padding:20px;text-align:center;color:#888">جاري التحميل...</div>';
@@ -4977,6 +4979,7 @@ async function jvOpen(id){
 // ── GENERAL LEDGER (حساب الأستاذ / كشف حساب) ──────────────────
 var _glCode='', _glFrom='', _glTo='';
 async function loadLedger(){
+  COA=[];
   var body=document.getElementById('gl-body');if(!body)return;
   if(!coaCanAccess()){body.innerHTML='<div class="cd" style="padding:30px;text-align:center;color:#A32D2D">غير مسموح</div>';return;}
   if(!COA.length){try{var r=await db.from('fin_accounts').select('*').eq('active',true).order('code');COA=r.data||[];}catch(e){COA=[];}}
@@ -5154,6 +5157,7 @@ async function saveExpense(){
 
 // ── REVIEW & POST DRAFTS (مراجعة وترحيل) ───────────────────────
 async function loadReviewDrafts(){
+  COA=[];
   var body=document.getElementById('rev-body');if(!body)return;
   if(!coaCanAccess()){body.innerHTML='<div class="cd" style="padding:30px;text-align:center;color:#A32D2D">غير مسموح</div>';return;}
   body.innerHTML='<div style="padding:20px;text-align:center;color:#888">جاري التحميل...</div>';
@@ -5291,108 +5295,112 @@ async function saveDraftEdit(){
 }
 // ── END EXPENSE & REVIEW ──────────────────────────────────────
 
-// ── CUSTOMER PAYMENTS → DRAFT JOURNALS (ربط دفعات العملاء) ─────
-// map task type to a revenue account code
-function cpRevenueFor(type){
-  var m={
-    'maintenance':'41201',  // إيراد صيانة
-    'installation':'41202',  // إيراد تركيبات
-    'uninstall':'41203','uninstall_install':'41203','pull':'41203', // فك وتركيب
-    'sales':'41101',         // مبيعات أجهزة
-    'بيع مباشر':'41101',
-    'inspection':'41201'     // كشف/صيانة
-  };
-  return m[type]||'41201';
-}
-var CP_PAYS=[];
+// ── CUSTOMERS ↔ ACCOUNTING, FULL CYCLE (ربط دفعات العملاء) ─────
+// Order finished  → مدين العميل / دائن الإيراد
+// Payment received → مدين الخزينة / دائن العميل
+// Every entry is a draft created by the database; the accountant posts it from «مراجعة وترحيل».
+var CP_DATA={orders:[],payments:[],balances:[]};
+var CP_TY={maintenance:'صيانة',installation:'تركيب',sales:'بيع',uninstall:'فك','uninstall_install':'فك وتركيب',pull:'سحب',inspection:'معاينة','بيع مباشر':'بيع مباشر'};
+function cpEsc(s){return (''+(s==null?'':s)).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+function cpFmt(n){return (Math.round((Number(n)||0)*100)/100).toLocaleString();}
 async function loadCustomerPaymentLink(){
   var body=document.getElementById('cp-body');if(!body)return;
   if(!coaCanAccess()){body.innerHTML='<div class="cd" style="padding:30px;text-align:center;color:#A32D2D">غير مسموح</div>';return;}
   body.innerHTML='<div style="padding:20px;text-align:center;color:#888">جاري التحميل...</div>';
-  if(!COA.length){try{var r=await db.from('fin_accounts').select('*').eq('active',true).order('code');COA=r.data||[];}catch(e){COA=[];}}
-  // payments (approved) joined to task type/customer
-  var pr=await db.from('payments').select('id,amount,method,created_at,tasks!inner(task_num,type,customer_name)').limit(5000);
-  var pays=(pr.data||[]).filter(function(p){return p.amount>0;});
-  // which payments already linked (journal source_id)
-  var jr=await db.from('fin_journal').select('source_id').eq('source','customer_payment');
-  var linked={};(jr.data||[]).forEach(function(j){if(j.source_id)linked[j.source_id]=true;});
-  CP_PAYS=pays.filter(function(p){return !linked[p.id];});
-  renderCPLink(linked);
+  try{var r=await db.from('fin_accounts').select('*').eq('active',true).order('code');COA=r.data||[];}catch(e){COA=[];}
+  var pr=await db.rpc('fin_accrual_pending');
+  if(pr.error){body.innerHTML='<div class="cd" style="padding:24px;text-align:center;color:#A32D2D">خطأ: '+cpEsc(pr.error.message)+'</div>';return;}
+  CP_DATA=pr.data||{orders:[],payments:[],balances:[]};
+  renderCPLink();
 }
-function renderCPLink(linked){
+function renderCPLink(){
   var body=document.getElementById('cp-body');if(!body)return;
   var byCode={};COA.forEach(function(a){byCode[a.code]=a;});
-  var TY={maintenance:'صيانة',installation:'تركيب',sales:'بيع',uninstall:'فك','uninstall_install':'فك وتركيب',pull:'سحب',inspection:'معاينة','بيع مباشر':'بيع مباشر'};
-  var fmt=function(n){return (Math.round((n||0)*100)/100).toLocaleString();};
-  var rows=CP_PAYS.map(function(p){
-    var t=p.tasks||{};var rev=cpRevenueFor(t.type);
+  var th=function(x,al){return '<th style="padding:8px 10px;'+(al?'text-align:'+al+';':'')+'font-size:12px;color:#666">'+x+'</th>';};
+  var btn=function(fn,label,dis){return '<button onclick="'+fn+'" '+(dis?'disabled':'')+' style="background:'+(dis?'#ccc':'#0F6E56')+';color:#fff;border:none;border-radius:6px;padding:5px 12px;font-size:11px;font-weight:700;cursor:'+(dis?'not-allowed':'pointer')+'">'+label+'</button>';};
+  var O=CP_DATA.orders||[],P=CP_DATA.payments||[],B=CP_DATA.balances||[];
+  // 1) finished orders whose revenue is not in the books yet
+  var oRows=O.map(function(o){
     return '<tr style="border-bottom:1px solid #f0efe8">'
-      +'<td style="padding:8px 10px;font-family:monospace;font-size:12px;color:#185FA5">'+(t.task_num||'')+'</td>'
-      +'<td style="padding:8px 10px;font-size:12px">'+(t.customer_name||'')+'</td>'
-      +'<td style="padding:8px 10px;font-size:12px">'+(TY[t.type]||t.type||'')+'</td>'
-      +'<td style="padding:8px 10px;text-align:center;font-weight:600">'+fmt(p.amount)+'</td>'
-      +'<td style="padding:8px 10px;font-size:11px;color:#666">'+rev+' · '+((byCode[rev]||{}).name||'')+'</td>'
-      +'<td style="padding:8px 10px;text-align:center"><button onclick="cpPostOne(\''+p.id+'\')" style="background:#0F6E56;color:#fff;border:none;border-radius:6px;padding:5px 12px;font-size:11px;font-weight:700;cursor:pointer">رحّل</button></td>'
-    +'</tr>';
+      +'<td style="padding:8px 10px;font-family:monospace;font-size:12px;color:#185FA5">'+cpEsc(o.task_num)+'</td>'
+      +'<td style="padding:8px 10px;font-size:12px">'+cpEsc(o.customer_name)+(o.has_customer?'':' <span style="color:#A32D2D;font-size:10px">(غير مربوط بعميل)</span>')+'</td>'
+      +'<td style="padding:8px 10px;font-size:12px">'+(CP_TY[o.type]||cpEsc(o.type))+'</td>'
+      +'<td style="padding:8px 10px;text-align:center;font-weight:600">'+cpFmt(o.amount)+(Number(o.old_rev)>0?'<div style="font-size:10px;color:#888;font-weight:400">من '+cpFmt(o.net)+' · مرحّل قديمًا '+cpFmt(o.old_rev)+'</div>':'')+'</td>'
+      +'<td style="padding:8px 10px;font-size:11px;color:#666">'+o.rev_code+' · '+cpEsc((byCode[o.rev_code]||{}).name||'')+'</td>'
+      +'<td style="padding:8px 10px;text-align:center">'+btn("cpPostRevenue('"+o.id+"')",'رحّل الإيراد',!o.has_customer)+'</td></tr>';
   }).join('');
-  var tot=CP_PAYS.reduce(function(s,p){return s+(parseFloat(p.amount)||0);},0);
-  var html='<div class="cd" style="padding:20px">'
-    +'<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:6px">'
-      +'<div style="font-size:16px;font-weight:800">💳 ربط دفعات العملاء بالمحاسبة <span style="font-size:12px;color:#888;font-weight:400">('+CP_PAYS.length+' غير مرحّلة)</span></div>'
-      +(CP_PAYS.length?'<button onclick="cpPostAll()" style="background:#0F6E56;color:#fff;border:none;border-radius:8px;padding:9px 18px;font-size:13px;font-weight:700;cursor:pointer">رحّل الكل كمسوّدات</button>':'')
-    +'</div>'
-    +'<div style="font-size:12px;color:#888;margin-bottom:14px">كل دفعة يتولّد لها قيد مسودة (مدين الخزينة / دائن حساب الإيراد حسب نوع المهمة). المحاسب يراجعها ويرحّلها من شاشة «مراجعة وترحيل».</div>'
-    +(CP_PAYS.length
-      ?'<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px;min-width:640px"><thead><tr style="background:#f7f6f1"><th style="padding:8px 10px;text-align:right;font-size:12px;color:#666">المهمة</th><th style="padding:8px 10px;text-align:right;font-size:12px;color:#666">العميل</th><th style="padding:8px 10px;text-align:right;font-size:12px;color:#666">النوع</th><th style="padding:8px 10px;font-size:12px;color:#666">المبلغ</th><th style="padding:8px 10px;text-align:right;font-size:12px;color:#666">حساب الإيراد</th><th style="padding:8px 10px;font-size:12px;color:#666"></th></tr></thead><tbody>'+rows+'</tbody>'
-        +'<tfoot><tr style="background:#faf9f5;font-weight:800"><td colspan="3" style="padding:9px 10px;text-align:left">الإجمالي</td><td style="padding:9px 10px;text-align:center;color:#0F6E56">'+fmt(tot)+'</td><td colspan="2"></td></tr></tfoot></table></div>'
-      :'<div style="text-align:center;padding:30px;color:#aaa">🎉 كل الدفعات مرحّلة للمحاسبة</div>')
-  +'</div>';
-  body.innerHTML=html;
+  var oTot=O.reduce(function(s,o){return s+(Number(o.amount)||0);},0);
+  // 2) payments not in the books yet
+  var pRows=P.map(function(p){
+    var adv=['done','completed','field_done'].indexOf(p.status)<0;
+    return '<tr style="border-bottom:1px solid #f0efe8">'
+      +'<td style="padding:8px 10px;font-family:monospace;font-size:12px;color:#185FA5">'+cpEsc(p.task_num)+'</td>'
+      +'<td style="padding:8px 10px;font-size:12px">'+cpEsc(p.customer_name)+(p.has_customer?'':' <span style="color:#A32D2D;font-size:10px">(غير مربوط بعميل)</span>')+'</td>'
+      +'<td style="padding:8px 10px;font-size:12px">'+cpEsc(p.date||'')+'</td>'
+      +'<td style="padding:8px 10px;font-size:12px">'+cpEsc(p.method||'')+'</td>'
+      +'<td style="padding:8px 10px;text-align:center;font-weight:600">'+cpFmt(p.amount)+(adv?'<div style="font-size:10px;color:#854F0B;font-weight:700">دفعة مقدمة — الطلب لم يكتمل</div>':'')+'</td>'
+      +'<td style="padding:8px 10px;text-align:center">'+btn("cpPostOne('"+p.id+"')",'رحّل',!p.has_customer)+'</td></tr>';
+  }).join('');
+  var pTot=P.reduce(function(s,p){return s+(Number(p.amount)||0);},0);
+  // 3) customer balances (posted entries only)
+  var bRows=B.map(function(b){
+    var net=(Number(b.debit)||0)-(Number(b.credit)||0);
+    var lbl=Math.abs(net)<0.005?'<span style="color:#888">مسدَّد</span>':(net>0?'<span style="color:#A32D2D;font-weight:700">عليه '+cpFmt(net)+'</span>':'<span style="color:#0F6E56;font-weight:700">له '+cpFmt(-net)+' (مقدَّم)</span>');
+    return '<tr style="border-bottom:1px solid #f0efe8">'
+      +'<td style="padding:8px 10px;font-family:monospace;font-size:12px;color:#999">'+b.code+'</td>'
+      +'<td style="padding:8px 10px;font-size:12px">'+cpEsc(b.name)+'</td>'
+      +'<td style="padding:8px 10px;text-align:center;color:#0F6E56">'+cpFmt(b.debit)+'</td>'
+      +'<td style="padding:8px 10px;text-align:center;color:#A32D2D">'+cpFmt(b.credit)+'</td>'
+      +'<td style="padding:8px 10px;text-align:center">'+lbl+(Math.abs(Number(b.draft)||0)>0.005?'<div style="font-size:10px;color:#854F0B">مسوّدات لم تُرحَّل: '+cpFmt(b.draft)+'</div>':'')+'</td>'
+      +'<td style="padding:8px 10px;text-align:center"><button onclick="cpOpenLedger(\''+b.code+'\')" style="background:#E3EEF9;color:#185FA5;border:none;border-radius:6px;padding:5px 12px;font-size:11px;font-weight:700;cursor:pointer">كشف حساب</button></td></tr>';
+  }).join('');
+  var card=function(title,sub,count,allBtn,head,rows,foot,empty){
+    return '<div class="cd" style="padding:20px;margin-bottom:16px">'
+      +'<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:6px"><div style="font-size:15px;font-weight:800">'+title+' <span style="font-size:12px;color:#888;font-weight:400">('+count+')</span></div>'+(count&&allBtn?allBtn:'')+'</div>'
+      +'<div style="font-size:12px;color:#888;margin-bottom:12px">'+sub+'</div>'
+      +(count?'<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px;min-width:640px"><thead><tr style="background:#f7f6f1">'+head+'</tr></thead><tbody>'+rows+'</tbody>'+(foot||'')+'</table></div>':'<div style="text-align:center;padding:22px;color:#aaa">'+empty+'</div>')
+    +'</div>';
+  };
+  var allO='<button onclick="cpPostAllRevenue()" style="background:#0F6E56;color:#fff;border:none;border-radius:8px;padding:8px 16px;font-size:12px;font-weight:700;cursor:pointer">رحّل كل الإيرادات كمسوّدات</button>';
+  var allP='<button onclick="cpPostAll()" style="background:#0F6E56;color:#fff;border:none;border-radius:8px;padding:8px 16px;font-size:12px;font-weight:700;cursor:pointer">رحّل كل الدفعات كمسوّدات</button>';
+  body.innerHTML=
+    '<div style="background:#e8f3ee;border-radius:8px;padding:10px 14px;font-size:12px;color:#0a4d3c;margin-bottom:14px;line-height:1.9">الدورة الكاملة: عند اكتمال الطلب <b>مدين العميل / دائن الإيراد</b>، وعند التحصيل <b>مدين الخزينة / دائن العميل</b>. كل قيد يُنشأ كمسودة ثم يُرحَّل من شاشة «مراجعة وترحيل».</div>'
+    +card('١) طلبات مكتملة لم يُسجَّل إيرادها','الإيراد يُسجَّل عند اكتمال الطلب، بصافي القيمة بعد الخصم.',O.length,allO,
+      th('الطلب','right')+th('العميل','right')+th('النوع','right')+th('المبلغ')+th('حساب الإيراد','right')+th(''),oRows,
+      '<tfoot><tr style="background:#faf9f5;font-weight:800"><td colspan="3" style="padding:9px 10px;text-align:left">الإجمالي</td><td style="padding:9px 10px;text-align:center;color:#0F6E56">'+cpFmt(oTot)+'</td><td colspan="2"></td></tr></tfoot>','لا توجد طلبات مكتملة بانتظار تسجيل الإيراد')
+    +card('٢) دفعات لم تُرحَّل','الدفعة تُخصم من حساب العميل. إذا لم يكتمل الطلب بعد فهي دفعة مقدمة وتظهر رصيدًا دائنًا للعميل.',P.length,allP,
+      th('الطلب','right')+th('العميل','right')+th('التاريخ','right')+th('الطريقة','right')+th('المبلغ')+th(''),pRows,
+      '<tfoot><tr style="background:#faf9f5;font-weight:800"><td colspan="4" style="padding:9px 10px;text-align:left">الإجمالي</td><td style="padding:9px 10px;text-align:center;color:#0F6E56">'+cpFmt(pTot)+'</td><td></td></tr></tfoot>','كل الدفعات مرحّلة')
+    +card('٣) أرصدة العملاء','من القيود المرحّلة فقط. لكل عميل حساب تحت «العملاء» في الشجرة.',B.length,'',
+      th('الكود','right')+th('العميل','right')+th('مدين')+th('دائن')+th('الرصيد')+th(''),bRows,'','لا توجد حسابات عملاء بعد — تُنشأ تلقائيًا مع أول قيد للعميل');
 }
-async function cpPostOnePayment(p){
-  var t=p.tasks||{};var rev=cpRevenueFor(t.type);var amt=parseFloat(p.amount)||0;
-  var jr=await db.from('fin_journal').select('entry_num').order('created_at',{ascending:false}).limit(1);
-  var lastN=0;(jr.data||[]).forEach(function(j){var n=parseInt((j.entry_num||'0').replace(/[^0-9]/g,''))||0;if(n>lastN)lastN=n;});
-  var enum_='JV-'+String(lastN+1).padStart(5,'0');
-  var date=(p.created_at||'').slice(0,10)||new Date().toISOString().slice(0,10);
-  var ins=await db.from('fin_journal').insert({entry_num:enum_,entry_date:date,description:'تحصيل من '+(t.customer_name||'عميل')+' - مهمة '+(t.task_num||''),source:'customer_payment',source_id:p.id,total_debit:amt,total_credit:amt,posted:false,created_by:CU.full_name||CU.username}).select().single();
-  if(ins.error)return false;
-  var li=await db.from('fin_journal_lines').insert([
-    {journal_id:ins.data.id,account_code:'131',debit:amt,credit:0,note:'تحصيل نقدي'},
-    {journal_id:ins.data.id,account_code:rev,debit:0,credit:amt,note:'إيراد'}
-  ]);
-  return !li.error;
+async function cpPostRevenue(taskId,silent){
+  if(!coaCanAccess()){toast('غير مسموح',true);return false;}
+  var r=await db.rpc('fin_post_task_revenue',{p_task_id:taskId});
+  if(r.error){if(!silent)toast('خطأ: '+r.error.message,true);return false;}
+  if(!silent){toast('تم إنشاء مسودة الإيراد '+r.data.entry_num);loadCustomerPaymentLink();}
+  return true;
 }
-async function cpPostOne(payId){
-  if(!coaCanAccess()){toast('غير مسموح',true);return;}
-  var p=CP_PAYS.find(function(x){return x.id===payId;});if(!p)return;
-  var ok=await cpPostOnePayment(p);
-  toast(ok?'تم إنشاء مسودة للدفعة':'خطأ في الإنشاء',!ok);
-  loadCustomerPaymentLink();
+async function cpPostOne(payId,silent){
+  if(!coaCanAccess()){toast('غير مسموح',true);return false;}
+  var r=await db.rpc('fin_post_customer_payment',{p_payment_id:payId});
+  if(r.error){if(!silent)toast('خطأ: '+r.error.message,true);return false;}
+  if(!silent){toast('تم إنشاء مسودة الدفعة '+r.data.entry_num);loadCustomerPaymentLink();}
+  return true;
+}
+async function cpPostAllRevenue(){
+  var list=(CP_DATA.orders||[]).filter(function(o){return o.has_customer;});if(!list.length)return;
+  if(!confirm('سيتم إنشاء '+list.length+' قيد إيراد كمسودة. متابعة؟'))return;
+  var ok=0,fail=0;for(var i=0;i<list.length;i++){if(await cpPostRevenue(list[i].id,true))ok++;else fail++;}
+  toast('تم إنشاء '+ok+' مسودة'+(fail?(' · فشل '+fail):''),!!fail&&!ok);loadCustomerPaymentLink();
 }
 async function cpPostAll(){
-  if(!coaCanAccess()){toast('غير مسموح',true);return;}
-  if(!CP_PAYS.length)return;
-  if(!confirm('سيتم إنشاء '+CP_PAYS.length+' قيد مسودة لدفعات العملاء. متابعة؟'))return;
-  // get starting entry number once
-  var jr=await db.from('fin_journal').select('entry_num').order('created_at',{ascending:false}).limit(1);
-  var lastN=0;(jr.data||[]).forEach(function(j){var n=parseInt((j.entry_num||'0').replace(/[^0-9]/g,''))||0;if(n>lastN)lastN=n;});
-  var ok=0,fail=0;
-  for(var i=0;i<CP_PAYS.length;i++){
-    var p=CP_PAYS[i];var t=p.tasks||{};var rev=cpRevenueFor(t.type);var amt=parseFloat(p.amount)||0;
-    lastN++;var enum_='JV-'+String(lastN).padStart(5,'0');
-    var date=(p.created_at||'').slice(0,10)||new Date().toISOString().slice(0,10);
-    var ins=await db.from('fin_journal').insert({entry_num:enum_,entry_date:date,description:'تحصيل من '+(t.customer_name||'عميل')+' - مهمة '+(t.task_num||''),source:'customer_payment',source_id:p.id,total_debit:amt,total_credit:amt,posted:false,created_by:CU.full_name||CU.username}).select().single();
-    if(ins.error){fail++;continue;}
-    var li=await db.from('fin_journal_lines').insert([
-      {journal_id:ins.data.id,account_code:'131',debit:amt,credit:0,note:'تحصيل نقدي'},
-      {journal_id:ins.data.id,account_code:rev,debit:0,credit:amt,note:'إيراد'}
-    ]);
-    if(li.error){fail++;}else{ok++;}
-  }
-  toast('تم إنشاء '+ok+' مسودة'+(fail?(' · فشل '+fail):''));
-  loadCustomerPaymentLink();
+  var list=(CP_DATA.payments||[]).filter(function(p){return p.has_customer;});if(!list.length)return;
+  if(!confirm('سيتم إنشاء '+list.length+' قيد تحصيل كمسودة. متابعة؟'))return;
+  var ok=0,fail=0;for(var i=0;i<list.length;i++){if(await cpPostOne(list[i].id,true))ok++;else fail++;}
+  toast('تم إنشاء '+ok+' مسودة'+(fail?(' · فشل '+fail):''),!!fail&&!ok);loadCustomerPaymentLink();
 }
+function cpOpenLedger(code){_glCode=code;_glFrom='';_glTo='';go('gl',document.getElementById('ni-gl'));}
 // ── END CUSTOMER PAYMENTS LINK ────────────────────────────────
 
 var _invLoadToken=0;

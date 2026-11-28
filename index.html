@@ -244,7 +244,7 @@ tr.hv:hover td{background:#f5f5f0;cursor:pointer}
 <div class="mn">
 <div class="tb">
   <button class="hamburger" onclick="toggleSidebar()" style="display:none;background:none;border:none;font-size:22px;cursor:pointer;padding:4px 10px;color:#333">&#9776;</button>
-  <div class="tt" id="ptitle">Dashboard</div><span style="font-size:10px;color:#bbb;margin-inline-start:8px">v2026-10-11 TEST</span>
+  <div class="tt" id="ptitle">Dashboard</div><span style="font-size:10px;color:#bbb;margin-inline-start:8px">v2026-10-12 TEST</span>
   <div style="display:flex;align-items:center;gap:8px"><div class="lang-btns"><button class="lbtn on" onclick="setLang('en',this)">EN</button><button class="lbtn" onclick="setLang('ar',this)">عربي</button></div><div id="tact" style="display:flex;gap:7px"></div></div>
 </div>
 <div class="ct">
@@ -4787,7 +4787,7 @@ function renderTrialBalance(sum){
       var bg=a.level===1?'background:#f0f9f4;':(a.level===2?'background:#fafaf8;':'');
       rows+='<tr style="'+bg+'">'
         +'<td style="padding:7px 10px;font-family:monospace;font-size:11px;color:#999">'+a.code+'</td>'
-        +'<td style="padding:7px 10px;padding-right:'+(10+depth*18)+'px;font-weight:'+w+'">'+a.name+'</td>'
+        +'<td style="padding:7px 10px;padding-right:'+(10+depth*18)+'px;font-weight:'+(isLeaf?w:(a.level>=4?'700':w))+'">'+a.name+(isLeaf?'':' <span style="font-size:10px;color:#888;font-weight:400">(تجميعي)</span>')+'</td>'
         +'<td style="padding:7px 10px;text-align:center;font-weight:'+w+';color:#0F6E56">'+fmt(dbal)+'</td>'
         +'<td style="padding:7px 10px;text-align:center;font-weight:'+w+';color:#A32D2D">'+fmt(cbal)+'</td>'
       +'</tr>';
@@ -4996,8 +4996,11 @@ function renderLedger(innerRows){
   var body=document.getElementById('gl-body');if(!body)return;
   var acct=COA.find(function(a){return a.code===_glCode;});
   var opts='<option value="">— اختر الحساب —</option>';
-  COA.filter(function(a){return a.is_postable;}).forEach(function(a){
-    opts+='<option value="'+a.code+'"'+(_glCode===a.code?' selected':'')+'>'+a.code+' · '+a.name+'</option>';
+  // group accounts (those with accounts under them) can be opened too: they show every movement beneath them
+  var _hasKids={};COA.forEach(function(a){if(a.parent_code)_hasKids[a.parent_code]=true;});
+  COA.filter(function(a){return a.is_postable||_hasKids[a.code];}).forEach(function(a){
+    var grp=!a.is_postable;
+    opts+='<option value="'+a.code+'"'+(_glCode===a.code?' selected':'')+(grp?' style="font-weight:700"':'')+'>'+a.code+' · '+a.name+(grp?' (تجميعي)':'')+'</option>';
   });
   var inner=innerRows||'<div style="text-align:center;padding:30px;color:#aaa">اختر حساباً لعرض كشف حسابه</div>';
   var html='<div class="cd" style="padding:20px">'
@@ -5010,7 +5013,7 @@ function renderLedger(innerRows){
         +(_glCode?'<button onclick="printLedger()" style="background:#185FA5;color:#fff;border:none;border-radius:8px;padding:7px 14px;font-size:12px;font-weight:700;cursor:pointer">🖨 طباعة</button>':'')
       +'</div>'
     +'</div>'
-    +(acct?'<div style="background:#f0f9f4;border-radius:8px;padding:8px 12px;font-size:13px;margin-bottom:12px"><b>'+acct.code+'</b> · '+acct.name+' <span style="color:#888;font-size:11px">('+(acct.nature==='debit'?'طبيعته مدين':'طبيعته دائن')+')</span></div>':'')
+    +(acct?'<div style="background:#f0f9f4;border-radius:8px;padding:8px 12px;font-size:13px;margin-bottom:12px"><b>'+acct.code+'</b> · '+acct.name+' <span style="color:#888;font-size:11px">('+(acct.nature==='debit'?'طبيعته مدين':'طبيعته دائن')+(acct.is_postable?'':' · حساب تجميعي: يعرض حركة كل الحسابات التي تحته')+')</span></div>':'')
     +'<div id="gl-inner">'+inner+'</div>'
   +'</div>';
   body.innerHTML=html;
@@ -5020,8 +5023,13 @@ async function loadLedgerData(){
   if(inner)inner.innerHTML='<div style="text-align:center;padding:24px;color:#888">جاري التحميل...</div>';
   var acct=COA.find(function(a){return a.code===_glCode;});if(!acct)return;
   // all posted lines for this account, with entry date/num/desc
-  var lr=await db.from('fin_journal_lines').select('debit,credit,fin_journal!inner(entry_num,entry_date,description,posted)').eq('account_code',_glCode).eq('fin_journal.posted',true).limit(100000);
-  var rows=(lr.data||[]).map(function(l){var j=l.fin_journal||{};return {date:j.entry_date,num:j.entry_num,desc:j.description,debit:parseFloat(l.debit)||0,credit:parseFloat(l.credit)||0};});
+  // a group account gathers every account whose code starts with its code (the tree's codes are hierarchical)
+  var isGroup=!acct.is_postable;
+  var glq=db.from('fin_journal_lines').select('account_code,debit,credit,fin_journal!inner(entry_num,entry_date,description,posted)').eq('fin_journal.posted',true).limit(100000);
+  glq=isGroup?glq.like('account_code',_glCode+'%'):glq.eq('account_code',_glCode);
+  var lr=await glq;
+  var glNames={};COA.forEach(function(a){glNames[a.code]=a.name;});
+  var rows=(lr.data||[]).map(function(l){var j=l.fin_journal||{};return {date:j.entry_date,num:j.entry_num,desc:j.description,code:l.account_code,debit:parseFloat(l.debit)||0,credit:parseFloat(l.credit)||0};});
   rows.sort(function(a,b){if(a.date!==b.date)return a.date<b.date?-1:1;return (a.num||'')<(b.num||'')?-1:1;});
   var fmt=function(n){n=Math.round((n||0)*100)/100;return n?n.toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:2}):'—';};
   // opening balance = sum before _glFrom (signed by nature)
@@ -5045,6 +5053,7 @@ async function loadLedgerData(){
       +'<td style="padding:7px 10px;font-size:12px">'+(r.date||'')+'</td>'
       +'<td style="padding:7px 10px;font-family:monospace;font-size:11px;color:#185FA5">'+(r.num||'')+'</td>'
       +'<td style="padding:7px 10px;font-size:12px">'+(r.desc||'')+'</td>'
+      +(isGroup?'<td style="padding:7px 10px;font-size:11px;color:#555"><span style="font-family:monospace;color:#999">'+r.code+'</span> · '+(glNames[r.code]||'')+'</td>':'')
       +'<td style="padding:7px 10px;text-align:center;color:#0F6E56">'+(r.debit?fmt(r.debit):'—')+'</td>'
       +'<td style="padding:7px 10px;text-align:center;color:#A32D2D">'+(r.credit?fmt(r.credit):'—')+'</td>'
       +'<td style="padding:7px 10px;text-align:center;font-weight:600">'+fmt(Math.abs(bal))+' '+balSide+'</td>'
@@ -5052,9 +5061,9 @@ async function loadLedgerData(){
   });
   var closeSide=bal>=0?(acct.nature==='debit'?'مدين':'دائن'):(acct.nature==='debit'?'دائن':'مدين');
   var html='<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px;min-width:600px">'
-    +'<thead><tr style="background:#0F6E56;color:#fff"><th style="padding:8px 10px;text-align:right">التاريخ</th><th style="padding:8px 10px;text-align:right">القيد</th><th style="padding:8px 10px;text-align:right">البيان</th><th style="padding:8px 10px">مدين</th><th style="padding:8px 10px">دائن</th><th style="padding:8px 10px">الرصيد</th></tr></thead>'
-    +'<tbody><tr style="background:#faf9f5;font-weight:700"><td style="padding:7px 10px" colspan="5">رصيد افتتاحي</td><td style="padding:7px 10px;text-align:center">'+fmt(Math.abs(opening))+' '+(opening>=0?(acct.nature==='debit'?'مدين':'دائن'):(acct.nature==='debit'?'دائن':'مدين'))+'</td></tr>'+trHtml+'</tbody>'
-    +'<tfoot><tr style="background:#f7f6f1;font-weight:800;border-top:2px solid #0F6E56"><td colspan="3" style="padding:9px 10px;text-align:left">حركة الفترة / الرصيد الختامي</td><td style="padding:9px 10px;text-align:center;color:#0F6E56">'+fmt(inD)+'</td><td style="padding:9px 10px;text-align:center;color:#A32D2D">'+fmt(inC)+'</td><td style="padding:9px 10px;text-align:center">'+fmt(Math.abs(bal))+' '+closeSide+'</td></tr></tfoot>'
+    +'<thead><tr style="background:#0F6E56;color:#fff"><th style="padding:8px 10px;text-align:right">التاريخ</th><th style="padding:8px 10px;text-align:right">القيد</th><th style="padding:8px 10px;text-align:right">البيان</th>'+(isGroup?'<th style="padding:8px 10px;text-align:right">الحساب</th>':'')+'<th style="padding:8px 10px">مدين</th><th style="padding:8px 10px">دائن</th><th style="padding:8px 10px">الرصيد</th></tr></thead>'
+    +'<tbody><tr style="background:#faf9f5;font-weight:700"><td style="padding:7px 10px" colspan="'+(isGroup?6:5)+'">رصيد افتتاحي</td><td style="padding:7px 10px;text-align:center">'+fmt(Math.abs(opening))+' '+(opening>=0?(acct.nature==='debit'?'مدين':'دائن'):(acct.nature==='debit'?'دائن':'مدين'))+'</td></tr>'+trHtml+'</tbody>'
+    +'<tfoot><tr style="background:#f7f6f1;font-weight:800;border-top:2px solid #0F6E56"><td colspan="'+(isGroup?4:3)+'" style="padding:9px 10px;text-align:left">حركة الفترة / الرصيد الختامي</td><td style="padding:9px 10px;text-align:center;color:#0F6E56">'+fmt(inD)+'</td><td style="padding:9px 10px;text-align:center;color:#A32D2D">'+fmt(inC)+'</td><td style="padding:9px 10px;text-align:center">'+fmt(Math.abs(bal))+' '+closeSide+'</td></tr></tfoot>'
     +'</table></div>';
   if(!periodRows.length){html='<div style="text-align:center;padding:24px;color:#aaa">لا توجد حركات على هذا الحساب في الفترة المحددة</div>';}
   var innerEl=document.getElementById('gl-inner');if(innerEl)innerEl.innerHTML=html;

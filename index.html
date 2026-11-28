@@ -244,7 +244,7 @@ tr.hv:hover td{background:#f5f5f0;cursor:pointer}
 <div class="mn">
 <div class="tb">
   <button class="hamburger" onclick="toggleSidebar()" style="display:none;background:none;border:none;font-size:22px;cursor:pointer;padding:4px 10px;color:#333">&#9776;</button>
-  <div class="tt" id="ptitle">Dashboard</div><span style="font-size:10px;color:#bbb;margin-inline-start:8px">v2026-10-12 TEST</span>
+  <div class="tt" id="ptitle">Dashboard</div><span style="font-size:10px;color:#bbb;margin-inline-start:8px">v2026-10-14 TEST</span>
   <div style="display:flex;align-items:center;gap:8px"><div class="lang-btns"><button class="lbtn on" onclick="setLang('en',this)">EN</button><button class="lbtn" onclick="setLang('ar',this)">عربي</button></div><div id="tact" style="display:flex;gap:7px"></div></div>
 </div>
 <div class="ct">
@@ -2044,17 +2044,7 @@ async function saveEditProds(){
   if(saveB){saveB.disabled=true;saveB.textContent='Saving...';}
   document.querySelectorAll('.ep-modal').forEach(function(e){e.remove();});
 
-  // Step 1: Restore OLD inventory quantities
-  var isSalesTask=(CT.type==='sales'||CT.type==='sale_install');
-  if(isSalesTask){
-    var{data:oldProds}=await db.from('task_products').select('inventory_id,qty').eq('task_id',CT.id);
-    for(var i=0;i<(oldProds||[]).length;i++){
-      var op=oldProds[i];
-      if(!op.inventory_id)continue;
-      var{data:invRow}=await db.from('inventory').select('qty').eq('id',op.inventory_id).single();
-      if(invRow)await db.from('inventory').update({qty:(invRow.qty||0)+op.qty}).eq('id',op.inventory_id);
-    }
-  }
+  // Step 1: (no stock movement on edit — stock is deducted when the sale is posted)
 
   // Step 2: Delete old products
   var{error:de}=await db.from('task_products').delete().eq('task_id',CT.id);
@@ -2064,15 +2054,7 @@ async function saveEditProds(){
   var{error:ie}=await db.from('task_products').insert(rows);
   if(ie){_savingProds=false;toast('Error saving: '+ie.message,true);return;}
 
-  // Step 4: Deduct NEW inventory quantities
-  if(isSalesTask){
-    for(var j=0;j<rows.length;j++){
-      var nr=rows[j];
-      if(!nr.inventory_id)continue;
-      var{data:invRow2}=await db.from('inventory').select('qty').eq('id',nr.inventory_id).single();
-      if(invRow2)await db.from('inventory').update({qty:(invRow2.qty||0)-nr.qty}).eq('id',nr.inventory_id);
-    }
-  }
+  // Step 4: no stock deduction on edit — it happens when the sale is posted
 
   _savingProds=false;
   toast(t('productssaved'));
@@ -2453,8 +2435,8 @@ async function deleteTask(){
   if(!CT)return;
   if(!CU||CU.role!=='owner'){toast('فقط المالك يمكنه حذف الطلبات',true);return;}
   if(!confirm(t('taskdelconfirm')+' '+CT.task_num))return;
-  // Restore inventory for sales tasks (direct products AND bundles)
-  if(CT.type==='sales'){
+  // No stock is returned on delete: saving an order no longer deducts stock
+  if(false){
     var{data:saleProds}=await db.from('task_products').select('inventory_id,bundle_id,qty').eq('task_id',CT.id);
     for(var i=0;i<(saleProds||[]).length;i++){
       var sp=saleProds[i];
@@ -5308,7 +5290,7 @@ async function saveDraftEdit(){
 // Order finished  → مدين العميل / دائن الإيراد
 // Payment received → مدين الخزينة / دائن العميل
 // Every entry is a draft created by the database; the accountant posts it from «مراجعة وترحيل».
-var CP_DATA={orders:[],payments:[],balances:[]};
+var CP_DATA={orders:[],cogs:[],payments:[],balances:[],stock:[]};
 var CP_TY={maintenance:'صيانة',installation:'تركيب',sales:'بيع',uninstall:'فك','uninstall_install':'فك وتركيب',pull:'سحب',inspection:'معاينة','بيع مباشر':'بيع مباشر'};
 function cpEsc(s){return (''+(s==null?'':s)).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
 function cpFmt(n){return (Math.round((Number(n)||0)*100)/100).toLocaleString();}
@@ -5319,7 +5301,7 @@ async function loadCustomerPaymentLink(){
   try{var r=await db.from('fin_accounts').select('*').eq('active',true).order('code');COA=r.data||[];}catch(e){COA=[];}
   var pr=await db.rpc('fin_accrual_pending');
   if(pr.error){body.innerHTML='<div class="cd" style="padding:24px;text-align:center;color:#A32D2D">خطأ: '+cpEsc(pr.error.message)+'</div>';return;}
-  CP_DATA=pr.data||{orders:[],payments:[],balances:[]};
+  CP_DATA=pr.data||{orders:[],cogs:[],payments:[],balances:[],stock:[]};
   renderCPLink();
 }
 function renderCPLink(){
@@ -5327,7 +5309,26 @@ function renderCPLink(){
   var byCode={};COA.forEach(function(a){byCode[a.code]=a;});
   var th=function(x,al){return '<th style="padding:8px 10px;'+(al?'text-align:'+al+';':'')+'font-size:12px;color:#666">'+x+'</th>';};
   var btn=function(fn,label,dis){return '<button onclick="'+fn+'" '+(dis?'disabled':'')+' style="background:'+(dis?'#ccc':'#0F6E56')+';color:#fff;border:none;border-radius:6px;padding:5px 12px;font-size:11px;font-weight:700;cursor:'+(dis?'not-allowed':'pointer')+'">'+label+'</button>';};
-  var O=CP_DATA.orders||[],P=CP_DATA.payments||[],B=CP_DATA.balances||[];
+  var O=CP_DATA.orders||[],P=CP_DATA.payments||[],B=CP_DATA.balances||[],C=CP_DATA.cogs||[],S=CP_DATA.stock||[];
+  var stockCell=function(x){
+    var L=x.stock_lines||[];
+    if(!L.length&&!(Number(x.cogs)>0)&&!x.stock_problem)return '<span style="color:#bbb">—</span>';
+    var n=function(v){return v==null?'—':String(Math.round(Number(v)*100)/100);};
+    var h='<b>'+cpFmt(x.cogs)+'</b>';
+    L.forEach(function(k){
+      var bad=!!k.problem,req=Number(k.required)||0,av=Number(k.available);
+      var miss=(k.kind==='inventory'&&av<req)?req-Math.max(av,0):0;
+      h+='<div style="margin-top:5px;padding:5px 7px;border-radius:6px;text-align:right;font-size:10.5px;line-height:1.7;background:'+(bad?'#FCEBEB':'#EEF6F2')+';color:'+(bad?'#A32D2D':'#0a4d3c')+'">'
+        +'<b>'+(bad?'⛔ ':'✓ ')+cpEsc(k.label||'')+'</b>'
+        +(k.kind==='inventory'?'<div>المطلوب <b>'+n(k.required)+'</b> · المتاح <b>'+n(Math.max(av,0))+'</b>'+(miss>0?' · الناقص <b>'+n(miss)+'</b>':'')+'</div>':'')
+        +(k.kind==='spare_part'?'<div>الكمية <b>'+n(k.required)+'</b> · المنصرف فعلياً <b>'+n(k.available)+'</b> · لا خصم ثانٍ</div>':'')
+        +(!bad&&k.unit_cost!=null?'<div>التكلفة '+n(k.required)+' × '+cpFmt(k.unit_cost)+' = '+cpFmt(k.amount)+'</div>':'')
+        +(bad&&!(miss>0)?'<div style="font-weight:700">'+cpEsc(k.problem)+'</div>':'')
+        +'</div>';
+    });
+    if(!L.length&&x.stock_problem)h+='<div style="font-size:10px;color:#A32D2D;font-weight:700">⛔ '+cpEsc(x.stock_problem)+'</div>';
+    return h;
+  };
   // 1) finished orders whose revenue is not in the books yet
   var oRows=O.map(function(o){
     return '<tr style="border-bottom:1px solid #f0efe8">'
@@ -5336,9 +5337,27 @@ function renderCPLink(){
       +'<td style="padding:8px 10px;font-size:12px">'+(CP_TY[o.type]||cpEsc(o.type))+'</td>'
       +'<td style="padding:8px 10px;text-align:center;font-weight:600">'+cpFmt(o.amount)+(Number(o.old_rev)>0?'<div style="font-size:10px;color:#888;font-weight:400">من '+cpFmt(o.net)+' · مرحّل قديمًا '+cpFmt(o.old_rev)+'</div>':'')+'</td>'
       +'<td style="padding:8px 10px;font-size:11px;color:#666">'+o.rev_code+' · '+cpEsc((byCode[o.rev_code]||{}).name||'')+'</td>'
-      +'<td style="padding:8px 10px;text-align:center">'+btn("cpPostRevenue('"+o.id+"')",'رحّل الإيراد',!o.has_customer)+'</td></tr>';
+      +'<td style="padding:8px 10px;text-align:center;font-size:12px">'+stockCell(o)+'</td>'
+      +'<td style="padding:8px 10px;text-align:center">'+btn("cpPostRevenue('"+o.id+"')",'رحّل الإيراد',!o.has_customer||!!o.stock_problem)+'</td></tr>';
   }).join('');
   var oTot=O.reduce(function(s,o){return s+(Number(o.amount)||0);},0);
+  // 1b) orders already in the books whose stock was never taken out
+  var cRows=C.map(function(c){
+    return '<tr style="border-bottom:1px solid #f0efe8">'
+      +'<td style="padding:8px 10px;font-family:monospace;font-size:12px;color:#185FA5">'+cpEsc(c.task_num)+'</td>'
+      +'<td style="padding:8px 10px;font-size:12px">'+cpEsc(c.customer_name)+'</td>'
+      +'<td style="padding:8px 10px;font-size:12px">'+(CP_TY[c.type]||cpEsc(c.type))+'</td>'
+      +'<td style="padding:8px 10px;text-align:center;font-size:12px">'+stockCell(c)+'</td>'
+      +'<td style="padding:8px 10px;text-align:center">'+btn("cpPostCogs('"+c.id+"')",'اخصم من المخزون',!!c.stock_problem)+'</td></tr>';
+  }).join('');
+  // stock accounts: what the books say is available (drafts already counted)
+  var sRows=S.map(function(s){
+    var av=Number(s.available)||0;
+    return '<tr style="border-bottom:1px solid #f0efe8"><td style="padding:8px 10px;font-family:monospace;font-size:12px;color:#999">'+s.code+'</td><td style="padding:8px 10px;font-size:12px">'+cpEsc(s.name)+'</td>'
+      +'<td style="padding:8px 10px;text-align:center">'+cpFmt(s.posted)+'</td>'
+      +'<td style="padding:8px 10px;text-align:center;font-weight:700;color:'+(av>0?'#0F6E56':'#A32D2D')+'">'+cpFmt(av)+'</td>'
+      +'<td style="padding:8px 10px;text-align:center"><button onclick="cpOpenLedger(\''+s.code+'\')" style="background:#E3EEF9;color:#185FA5;border:none;border-radius:6px;padding:5px 12px;font-size:11px;font-weight:700;cursor:pointer">كشف حساب</button></td></tr>';
+  }).join('');
   // 2) payments not in the books yet
   var pRows=P.map(function(p){
     var adv=['done','completed','field_done'].indexOf(p.status)<0;
@@ -5373,10 +5392,14 @@ function renderCPLink(){
   var allO='<button onclick="cpPostAllRevenue()" style="background:#0F6E56;color:#fff;border:none;border-radius:8px;padding:8px 16px;font-size:12px;font-weight:700;cursor:pointer">رحّل كل الإيرادات كمسوّدات</button>';
   var allP='<button onclick="cpPostAll()" style="background:#0F6E56;color:#fff;border:none;border-radius:8px;padding:8px 16px;font-size:12px;font-weight:700;cursor:pointer">رحّل كل الدفعات كمسوّدات</button>';
   body.innerHTML=
-    '<div style="background:#e8f3ee;border-radius:8px;padding:10px 14px;font-size:12px;color:#0a4d3c;margin-bottom:14px;line-height:1.9">الدورة الكاملة: عند اكتمال الطلب <b>مدين العميل / دائن الإيراد</b>، وعند التحصيل <b>مدين الخزينة / دائن العميل</b>. كل قيد يُنشأ كمسودة ثم يُرحَّل من شاشة «مراجعة وترحيل».</div>'
+    '<div style="background:#e8f3ee;border-radius:8px;padding:10px 14px;font-size:12px;color:#0a4d3c;margin-bottom:14px;line-height:1.9">الدورة الكاملة: عند اكتمال الطلب <b>مدين العميل / دائن الإيراد</b> ومعه <b>مدين تكلفة البضاعة المباعة / دائن المخزون</b> بالتكلفة المسجّلة، بعد التأكد من توفر كمية نفس الصنف (الماركة والموديل) وخصمها من المخزن في نفس العملية، وعند التحصيل <b>مدين الخزينة / دائن العميل</b>. كل قيد يُنشأ كمسودة ثم يُرحَّل من شاشة «مراجعة وترحيل».</div>'
     +card('١) طلبات مكتملة لم يُسجَّل إيرادها','الإيراد يُسجَّل عند اكتمال الطلب، بصافي القيمة بعد الخصم.',O.length,allO,
-      th('الطلب','right')+th('العميل','right')+th('النوع','right')+th('المبلغ')+th('حساب الإيراد','right')+th(''),oRows,
-      '<tfoot><tr style="background:#faf9f5;font-weight:800"><td colspan="3" style="padding:9px 10px;text-align:left">الإجمالي</td><td style="padding:9px 10px;text-align:center;color:#0F6E56">'+cpFmt(oTot)+'</td><td colspan="2"></td></tr></tfoot>','لا توجد طلبات مكتملة بانتظار تسجيل الإيراد')
+      th('الطلب','right')+th('العميل','right')+th('النوع','right')+th('المبلغ')+th('حساب الإيراد','right')+th('المخزون: المطلوب / المتاح / التكلفة')+th(''),oRows,
+      '<tfoot><tr style="background:#faf9f5;font-weight:800"><td colspan="3" style="padding:9px 10px;text-align:left">الإجمالي</td><td style="padding:9px 10px;text-align:center;color:#0F6E56">'+cpFmt(oTot)+'</td><td colspan="3"></td></tr></tfoot>','لا توجد طلبات مكتملة بانتظار تسجيل الإيراد')
+    +(C.length?card('طلبات مرحّلة لم يُخصم مخزونها','طلبات سُجّل إيرادها قبل تطبيق قاعدة المخزون. الخصم: مدين تكلفة المبيعات / دائن المخزون.',C.length,'',
+      th('الطلب','right')+th('العميل','right')+th('النوع','right')+th('التكلفة والأصناف')+th(''),cRows,'',''):'')
+    +card('أرصدة المخزون في الدفاتر','رصيد حسابات المخزون بالقيمة في الدفاتر، للعلم فقط. منع الترحيل يعتمد على كمية الصنف نفسه في المخزن، لا على هذا الرصيد. قد يظهر الرصيد بالسالب إلى أن يُسجَّل رصيد المخزون الافتتاحي والمشتريات.',S.length,'',
+      th('الكود','right')+th('الحساب','right')+th('الرصيد المرحّل')+th('المتاح')+th(''),sRows,'','لا توجد حسابات مخزون')
     +card('٢) دفعات لم تُرحَّل','الدفعة تُخصم من حساب العميل. إذا لم يكتمل الطلب بعد فهي دفعة مقدمة وتظهر رصيدًا دائنًا للعميل.',P.length,allP,
       th('الطلب','right')+th('العميل','right')+th('التاريخ','right')+th('الطريقة','right')+th('المبلغ')+th(''),pRows,
       '<tfoot><tr style="background:#faf9f5;font-weight:800"><td colspan="4" style="padding:9px 10px;text-align:left">الإجمالي</td><td style="padding:9px 10px;text-align:center;color:#0F6E56">'+cpFmt(pTot)+'</td><td></td></tr></tfoot>','كل الدفعات مرحّلة')
@@ -5390,6 +5413,12 @@ async function cpPostRevenue(taskId,silent){
   if(!silent){toast('تم إنشاء مسودة الإيراد '+r.data.entry_num);loadCustomerPaymentLink();}
   return true;
 }
+async function cpPostCogs(taskId){
+  if(!coaCanAccess()){toast('غير مسموح',true);return;}
+  var r=await db.rpc('fin_post_task_cogs',{p_task_id:taskId});
+  if(r.error){toast('خطأ: '+r.error.message,true);return;}
+  toast('تم إنشاء مسودة خصم المخزون '+r.data.entry_num);loadCustomerPaymentLink();
+}
 async function cpPostOne(payId,silent){
   if(!coaCanAccess()){toast('غير مسموح',true);return false;}
   var r=await db.rpc('fin_post_customer_payment',{p_payment_id:payId});
@@ -5398,7 +5427,7 @@ async function cpPostOne(payId,silent){
   return true;
 }
 async function cpPostAllRevenue(){
-  var list=(CP_DATA.orders||[]).filter(function(o){return o.has_customer;});if(!list.length)return;
+  var list=(CP_DATA.orders||[]).filter(function(o){return o.has_customer&&!o.stock_problem;});if(!list.length){toast('لا توجد طلبات قابلة للترحيل',true);return;}
   if(!confirm('سيتم إنشاء '+list.length+' قيد إيراد كمسودة. متابعة؟'))return;
   var ok=0,fail=0;for(var i=0;i<list.length;i++){if(await cpPostRevenue(list[i].id,true))ok++;else fail++;}
   toast('تم إنشاء '+ok+' مسودة'+(fail?(' · فشل '+fail):''),!!fail&&!ok);loadCustomerPaymentLink();
@@ -6776,31 +6805,13 @@ async function saveTask(){
     installation_status:null
   }).select().single();
   if(te){toast('Error: '+te.message,true);return;}
-  var rows=taskRows.map(function(r){return{task_id:task.id,name:r.name,qty:r.qty,price:r.price,inventory_id:r.pid||null,bundle_id:r.bundleId||null};});
+  var rows=taskRows.map(function(r){return{task_id:task.id,name:r.name,qty:r.qty,price:r.price,inventory_id:r.pid||null,bundle_id:r.bundleId||null,is_service:(!r.pid&&!r.bundleId)?!!r.service:null};});
   if(rows.length){
     var{error:re}=await db.from('task_products').insert(rows);
     if(re){toast('Error saving products: '+re.message,true);return;}
   }
-  // Deduct inventory for sales tasks
-  if(taskType==='sales'){
-    for(var ri=0;ri<taskRows.length;ri++){
-      var rr=taskRows[ri];
-      if(rr.bundleId){
-        // Bundle: deduct each part (part.qty × row qty)
-        var b=(BUNDLES||[]).find(function(x){return x.id===rr.bundleId;});
-        if(b&&b.parts){
-          for(var bi=0;bi<b.parts.length;bi++){
-            var pt=b.parts[bi];if(!pt.inventory_id)continue;
-            var{data:pRow}=await db.from('inventory').select('qty').eq('id',pt.inventory_id).single();
-            if(pRow)await db.from('inventory').update({qty:(pRow.qty||0)-((pt.qty||1)*rr.qty)}).eq('id',pt.inventory_id);
-          }
-        }
-      }else if(rr.pid){
-        var{data:invRow}=await db.from('inventory').select('qty').eq('id',rr.pid).single();
-        if(invRow)await db.from('inventory').update({qty:(invRow.qty||0)-rr.qty}).eq('id',rr.pid);
-      }
-    }
-  }
+  // Stock is NOT deducted when the order is saved: it is checked and deducted
+  // only when the sale is posted to the books (fin_post_task_revenue).
   var installSec2=document.getElementById('nt-install-section');if(installSec2)installSec2.style.display='none';
   window._installDate=null;
   toast(t('taskcreated'));go('tasks',document.getElementById('ni-tasks'));
@@ -7389,6 +7400,7 @@ async function checkInventorySync(){
 }
 
 async function fixTaskInventory(taskId, taskNum){
+  toast('خصم المخزون يتم الآن عند ترحيل البيع من شاشة «ربط دفعات العملاء» فقط',true);return;
   if(!confirm('هل تريد خصم منتجات '+taskNum+' من المخزون؟'))return;
   var{data:prods}=await db.from('task_products').select('inventory_id,qty').eq('task_id',taskId);
   prods=prods||[];
